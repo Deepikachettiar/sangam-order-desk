@@ -1,0 +1,7 @@
+.env
+.verify_token
+.dashboard_key
+*.db
+__pycache__/
+node_modules/
+.wrangler/

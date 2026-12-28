@@ -1,0 +1,1326 @@
+{
+  "products": [
+    {
+      "code": "BASE-001",
+      "name": "Copier Paper",
+      "category": "Office Stationery",
+      "subcategory": "Paper & Sheets",
+      "unit": "pkt/box",
+      "clarification": "Brand, size, GSM, packets per box"
+    },
+    {
+      "code": "BASE-002",
+      "name": "Bond Sheets",
+      "category": "Office Stationery",
+      "subcategory": "Paper & Sheets",
+      "unit": "pkt",
+      "clarification": "Size, GSM, brand"
+    },
+    {
+      "code": "BASE-003",
+      "name": "Colour Copier Sheets",
+      "category": "Office Stationery",
+      "subcategory": "Paper & Sheets",
+      "unit": "pkt",
+      "clarification": "Colour, size, GSM"
+    },
+    {
+      "code": "BASE-004",
+      "name": "Computer Sheets",
+      "category": "Office Stationery",
+      "subcategory": "Paper & Sheets",
+      "unit": "pkt/box",
+      "clarification": "Size, ply"
+    },
+    {
+      "code": "BASE-005",
+      "name": "Pens",
+      "category": "Office Stationery",
+      "subcategory": "Writing Instruments",
+      "unit": "nos/pkt",
+      "clarification": "Brand, colour, type"
+    },
+    {
+      "code": "BASE-006",
+      "name": "Pencils and Leads",
+      "category": "Office Stationery",
+      "subcategory": "Writing Instruments",
+      "unit": "nos/pkt",
+      "clarification": "Type, colour, brand"
+    },
+    {
+      "code": "BASE-007",
+      "name": "Whiteboard Markers",
+      "category": "Office Stationery",
+      "subcategory": "Markers",
+      "unit": "nos/pkt",
+      "clarification": "Colour, brand"
+    },
+    {
+      "code": "BASE-008",
+      "name": "Permanent and Special Markers",
+      "category": "Office Stationery",
+      "subcategory": "Markers",
+      "unit": "nos/pkt",
+      "clarification": "Marker type, colour, brand"
+    },
+    {
+      "code": "BASE-009",
+      "name": "Inks, Refills and Correction",
+      "category": "Office Stationery",
+      "subcategory": "Writing Instruments",
+      "unit": "nos/pkt",
+      "clarification": "Brand, colour, model"
+    },
+    {
+      "code": "BASE-010",
+      "name": "Staplers and Punching Machines",
+      "category": "Office Stationery",
+      "subcategory": "Desk, Boards & Presentation",
+      "unit": "nos",
+      "clarification": "Brand, size/model"
+    },
+    {
+      "code": "BASE-011",
+      "name": "Boards and Accessories",
+      "category": "Office Stationery",
+      "subcategory": "Desk, Boards & Presentation",
+      "unit": "nos",
+      "clarification": "Board type, size"
+    },
+    {
+      "code": "BASE-012",
+      "name": "Clips and Pins",
+      "category": "Office Stationery",
+      "subcategory": "Clips, Pins & Fasteners",
+      "unit": "pkt/nos",
+      "clarification": "Type, size, colour"
+    },
+    {
+      "code": "BASE-013",
+      "name": "Glue and Paste",
+      "category": "Office Stationery",
+      "subcategory": "Adhesives, Cutting & Measuring",
+      "unit": "nos/pkt",
+      "clarification": "Type, size, brand"
+    },
+    {
+      "code": "BASE-014",
+      "name": "Scissors, Cutters and Scales",
+      "category": "Office Stationery",
+      "subcategory": "Adhesives, Cutting & Measuring",
+      "unit": "nos",
+      "clarification": "Type, size"
+    },
+    {
+      "code": "BASE-015",
+      "name": "Desk Accessories",
+      "category": "Office Stationery",
+      "subcategory": "Desk, Boards & Presentation",
+      "unit": "nos/pkt",
+      "clarification": "Type, size, colour"
+    },
+    {
+      "code": "BASE-016",
+      "name": "Tapes",
+      "category": "Office Stationery",
+      "subcategory": "Tapes, Labels & Sticky Notes",
+      "unit": "nos/pkt",
+      "clarification": "Tape type, width, brand"
+    },
+    {
+      "code": "BASE-017",
+      "name": "Labels and Sticky Notes",
+      "category": "Office Stationery",
+      "subcategory": "Tapes, Labels & Sticky Notes",
+      "unit": "pkt",
+      "clarification": "Size, type"
+    },
+    {
+      "code": "BASE-018",
+      "name": "Registers and Bound Books",
+      "category": "Office Stationery",
+      "subcategory": "Books, Registers, Pads & Calendars",
+      "unit": "nos",
+      "clarification": "Type, size, pages"
+    },
+    {
+      "code": "BASE-019",
+      "name": "Pads and Notebooks",
+      "category": "Office Stationery",
+      "subcategory": "Books, Registers, Pads & Calendars",
+      "unit": "nos/pkt",
+      "clarification": "Type, size, ruling"
+    },
+    {
+      "code": "BASE-020",
+      "name": "Files and Folders",
+      "category": "Office Stationery",
+      "subcategory": "Files, Folders, Envelopes & Index",
+      "unit": "nos",
+      "clarification": "File type, size, thickness, colour"
+    },
+    {
+      "code": "BASE-021",
+      "name": "Covers, Envelopes and Index",
+      "category": "Office Stationery",
+      "subcategory": "Files, Folders, Envelopes & Index",
+      "unit": "nos/pkt",
+      "clarification": "Type, size, colour"
+    },
+    {
+      "code": "BASE-022",
+      "name": "Chalk, Carbon and Art Items",
+      "category": "Office Stationery",
+      "subcategory": "School & Art",
+      "unit": "box/pkt/nos",
+      "clarification": "Colour, type"
+    },
+    {
+      "code": "BASE-023",
+      "name": "Toner and Cartridges",
+      "category": "Computer Consumables & Electronics",
+      "subcategory": "Toner & Cartridges",
+      "unit": "nos",
+      "clarification": "Brand, printer model, colour, original/compatible"
+    },
+    {
+      "code": "BASE-024",
+      "name": "CD, DVD and Pen Drives",
+      "category": "Computer Consumables & Electronics",
+      "subcategory": "Storage & Media",
+      "unit": "nos/pkt",
+      "clarification": "Type, capacity, brand"
+    },
+    {
+      "code": "BASE-025",
+      "name": "Electronic Items",
+      "category": "Computer Consumables & Electronics",
+      "subcategory": "Electronics & Accessories",
+      "unit": "nos/pkt",
+      "clarification": "Type, brand, size/model"
+    },
+    {
+      "code": "BASE-026",
+      "name": "Mops and Brooms",
+      "category": "Housekeeping",
+      "subcategory": "Mops, Brooms, Brushes & Wipers",
+      "unit": "nos",
+      "clarification": "Type, size"
+    },
+    {
+      "code": "BASE-027",
+      "name": "Tissues and Napkins",
+      "category": "Housekeeping",
+      "subcategory": "Tissue & Hygiene Paper",
+      "unit": "pkt/box/bundle",
+      "clarification": "Tissue type, pack count, packets per box/bundle"
+    },
+    {
+      "code": "BASE-028",
+      "name": "Cleaning Cloths and Sponges",
+      "category": "Housekeeping",
+      "subcategory": "Cloths, Sponges, Gloves & Masks",
+      "unit": "nos/pkt",
+      "clarification": "Cloth type, colour, size"
+    },
+    {
+      "code": "BASE-029",
+      "name": "Gloves, Masks and Personal Hygiene Accessories",
+      "category": "Housekeeping",
+      "subcategory": "Cloths, Sponges, Gloves & Masks",
+      "unit": "nos/pkt",
+      "clarification": "Type, size"
+    },
+    {
+      "code": "BASE-030",
+      "name": "Brushes, Wipers and Dust Tools",
+      "category": "Housekeeping",
+      "subcategory": "Mops, Brooms, Brushes & Wipers",
+      "unit": "nos",
+      "clarification": "Brush/tool type, size"
+    },
+    {
+      "code": "BASE-031",
+      "name": "Bins, Buckets and Mats",
+      "category": "Housekeeping",
+      "subcategory": "Bins, Bags, Mats & Containers",
+      "unit": "nos",
+      "clarification": "Type, size, colour"
+    },
+    {
+      "code": "BASE-032",
+      "name": "Reusable Water Bottles and Flasks",
+      "category": "Housekeeping",
+      "subcategory": "Bins, Bags, Mats & Containers",
+      "unit": "nos",
+      "clarification": "Size, brand, colour"
+    },
+    {
+      "code": "BASE-033",
+      "name": "Cleaning Liquids and Powders",
+      "category": "Housekeeping",
+      "subcategory": "Cleaning Chemicals",
+      "unit": "nos/pkt/can",
+      "clarification": "Brand, product, size"
+    },
+    {
+      "code": "BASE-034",
+      "name": "Room and Urinal Freshness",
+      "category": "Housekeeping",
+      "subcategory": "Air & Urinal Freshness",
+      "unit": "nos/pkt",
+      "clarification": "Brand, fragrance/type, size"
+    },
+    {
+      "code": "BASE-035",
+      "name": "Garbage Covers",
+      "category": "Housekeeping",
+      "subcategory": "Bins, Bags, Mats & Containers",
+      "unit": "pkt",
+      "clarification": "Size, pack count"
+    },
+    {
+      "code": "BASE-036",
+      "name": "Tea",
+      "category": "Pantry",
+      "subcategory": "Tea",
+      "unit": "box/pkt",
+      "clarification": "Brand, tea type, weight/count"
+    },
+    {
+      "code": "BASE-037",
+      "name": "Coffee",
+      "category": "Pantry",
+      "subcategory": "Coffee",
+      "unit": "pkt/nos",
+      "clarification": "Brand, type, weight/count"
+    },
+    {
+      "code": "BASE-038",
+      "name": "Packaged Drinking Water",
+      "category": "Pantry",
+      "subcategory": "Drinking Water",
+      "unit": "case/pkt/nos",
+      "clarification": "Brand, bottle size, bottles per case"
+    },
+    {
+      "code": "BASE-039",
+      "name": "Sugar, Jaggery and Milk Products",
+      "category": "Pantry",
+      "subcategory": "Sugar, Jaggery & Milk",
+      "unit": "pkt/nos",
+      "clarification": "Product, weight, brand"
+    },
+    {
+      "code": "BASE-040",
+      "name": "Biscuits and Snacks",
+      "category": "Pantry",
+      "subcategory": "Biscuits & Snacks",
+      "unit": "pkt/nos",
+      "clarification": "Brand, variant, pack size"
+    },
+    {
+      "code": "BASE-041",
+      "name": "Pantry Foods and Condiments",
+      "category": "Pantry",
+      "subcategory": "Biscuits & Snacks",
+      "unit": "nos/pkt/bottle",
+      "clarification": "Product, brand, size"
+    },
+    {
+      "code": "BASE-042",
+      "name": "Cups, Plates and Cutlery",
+      "category": "Pantry",
+      "subcategory": "Pantry Disposables & Tools",
+      "unit": "pkt/nos",
+      "clarification": "Item, size, pack count"
+    },
+    {
+      "code": "BASE-043",
+      "name": "Pantry Tools",
+      "category": "Pantry",
+      "subcategory": "Pantry Disposables & Tools",
+      "unit": "nos",
+      "clarification": "Type"
+    },
+    {
+      "code": "BASE-044",
+      "name": "Packing Wrap and Sheets",
+      "category": "Packing Materials",
+      "subcategory": "Wrap & Sheets",
+      "unit": "roll/nos/pkt",
+      "clarification": "Type, size/thickness"
+    },
+    {
+      "code": "BASE-045",
+      "name": "Packing Covers",
+      "category": "Packing Materials",
+      "subcategory": "Covers & Bags",
+      "unit": "pkt/nos",
+      "clarification": "Size, type"
+    },
+    {
+      "code": "BASE-046",
+      "name": "Strapping Materials",
+      "category": "Packing Materials",
+      "subcategory": "Strapping",
+      "unit": "nos/pkt/roll",
+      "clarification": "Type, size"
+    },
+    {
+      "code": "BASE-047",
+      "name": "Packing Tools",
+      "category": "Packing Materials",
+      "subcategory": "Packing Tools",
+      "unit": "nos",
+      "clarification": "Tool type"
+    },
+    {
+      "code": "BASE-048",
+      "name": "Design and Print",
+      "category": "Services",
+      "subcategory": "Design & Print Services",
+      "unit": "service",
+      "clarification": "Job details; confirm service still offered"
+    },
+    {
+      "code": "BILL-001",
+      "name": "1/4 Th Spiral S/o",
+      "category": "Office Stationery",
+      "subcategory": "Books, Registers, Pads & Calendars",
+      "unit": "nos",
+      "clarification": "Confirm variant, pack conversion and whether rate is customer-specific. "
+    },
+    {
+      "code": "BILL-002",
+      "name": "10 1/2 x 4 1x2 Envelops White",
+      "category": "Office Stationery",
+      "subcategory": "Files, Folders, Envelopes & Index",
+      "unit": "nos",
+      "clarification": "Confirm variant, pack conversion and whether rate is customer-specific. Size wording uncertain; spelling as shown"
+    },
+    {
+      "code": "BILL-003",
+      "name": "Apsara Copying Pencil Violet",
+      "category": "Office Stationery",
+      "subcategory": "Writing Instruments & Markers",
+      "unit": "pkt",
+      "clarification": "Confirm variant, pack conversion and whether rate is customer-specific. "
+    },
+    {
+      "code": "BILL-004",
+      "name": "Apsara Glass Marking Pencil",
+      "category": "Office Stationery",
+      "subcategory": "Writing Instruments & Markers",
+      "unit": "pkt",
+      "clarification": "Confirm variant, pack conversion and whether rate is customer-specific. "
+    },
+    {
+      "code": "BILL-005",
+      "name": "Apsara Pencil",
+      "category": "Office Stationery",
+      "subcategory": "Writing Instruments & Markers",
+      "unit": "pkt",
+      "clarification": "Confirm variant, pack conversion and whether rate is customer-specific. "
+    },
+    {
+      "code": "BILL-006",
+      "name": "BINDER CLIP 19 MM",
+      "category": "Office Stationery",
+      "subcategory": "Clips, Pins & Fasteners",
+      "unit": "pkt",
+      "clarification": "Confirm variant, pack conversion and whether rate is customer-specific. "
+    },
+    {
+      "code": "BILL-007",
+      "name": "Biscuits",
+      "category": "Pantry",
+      "subcategory": "Biscuits & Snacks",
+      "unit": "pkt",
+      "clarification": "Confirm variant, pack conversion and whether rate is customer-specific. "
+    },
+    {
+      "code": "BILL-008",
+      "name": "Bisleri Water 250ml",
+      "category": "Pantry",
+      "subcategory": "Drinking Water",
+      "unit": "pkt",
+      "clarification": "Confirm variant, pack conversion and whether rate is customer-specific. "
+    },
+    {
+      "code": "BILL-009",
+      "name": "Broom Stick Monkey 555",
+      "category": "Housekeeping",
+      "subcategory": "Mops, Brooms, Brushes & Wipers",
+      "unit": "nos",
+      "clarification": "Confirm variant, pack conversion and whether rate is customer-specific. "
+    },
+    {
+      "code": "BILL-010",
+      "name": "Brown Cover 11 x 5",
+      "category": "Office Stationery",
+      "subcategory": "Files, Folders, Envelopes & Index",
+      "unit": "nos",
+      "clarification": "Confirm variant, pack conversion and whether rate is customer-specific. Size reading uncertain"
+    },
+    {
+      "code": "BILL-011",
+      "name": "Brown Cover A3",
+      "category": "Office Stationery",
+      "subcategory": "Files, Folders, Envelopes & Index",
+      "unit": "nos",
+      "clarification": "Confirm variant, pack conversion and whether rate is customer-specific. Size reading uncertain"
+    },
+    {
+      "code": "BILL-012",
+      "name": "BROWN COVER A4",
+      "category": "Office Stationery",
+      "subcategory": "Files, Folders, Envelopes & Index",
+      "unit": "nos",
+      "clarification": "Confirm variant, pack conversion and whether rate is customer-specific. HSN reading uncertain"
+    },
+    {
+      "code": "BILL-013",
+      "name": "Brown Sheet DFS",
+      "category": "Office Stationery",
+      "subcategory": "Paper & Sheets",
+      "unit": "nos",
+      "clarification": "Confirm variant, pack conversion and whether rate is customer-specific. "
+    },
+    {
+      "code": "BILL-014",
+      "name": "Brown Tape 2 \" Big Chettiars",
+      "category": "Office Stationery",
+      "subcategory": "Tapes, Labels & Sticky Notes",
+      "unit": "nos",
+      "clarification": "Confirm variant, pack conversion and whether rate is customer-specific. "
+    },
+    {
+      "code": "BILL-015",
+      "name": "Brown Tape 2\" Big Chettiars",
+      "category": "Office Stationery",
+      "subcategory": "Tapes, Labels & Sticky Notes",
+      "unit": "nos",
+      "clarification": "Confirm variant, pack conversion and whether rate is customer-specific. "
+    },
+    {
+      "code": "BILL-016",
+      "name": "BRU INSTANT COFFEE 500 GRMS",
+      "category": "Pantry",
+      "subcategory": "Tea & Coffee",
+      "unit": "pkt",
+      "clarification": "Confirm variant, pack conversion and whether rate is customer-specific. "
+    },
+    {
+      "code": "BILL-017",
+      "name": "C Fold Tissue Chettiars",
+      "category": "Housekeeping",
+      "subcategory": "Tissue & Hygiene Paper",
+      "unit": "pkt",
+      "clarification": "Confirm variant, pack conversion and whether rate is customer-specific. "
+    },
+    {
+      "code": "BILL-018",
+      "name": "Cable Tie",
+      "category": "Office Stationery",
+      "subcategory": "Clips, Pins & Fasteners",
+      "unit": "pkt",
+      "clarification": "Confirm variant, pack conversion and whether rate is customer-specific. Rate decimal uncertain"
+    },
+    {
+      "code": "BILL-019",
+      "name": "Cello Tape 1 Inch Chettiar",
+      "category": "Office Stationery",
+      "subcategory": "Tapes, Labels & Sticky Notes",
+      "unit": "nos",
+      "clarification": "Confirm variant, pack conversion and whether rate is customer-specific. "
+    },
+    {
+      "code": "BILL-020",
+      "name": "CELLO TAPE 2 INCH CHETTIARS",
+      "category": "Office Stationery",
+      "subcategory": "Tapes, Labels & Sticky Notes",
+      "unit": "nos",
+      "clarification": "Confirm variant, pack conversion and whether rate is customer-specific. "
+    },
+    {
+      "code": "BILL-021",
+      "name": "Chalk Colour",
+      "category": "Office Stationery",
+      "subcategory": "School & Art",
+      "unit": "pkt",
+      "clarification": "Confirm variant, pack conversion and whether rate is customer-specific. "
+    },
+    {
+      "code": "BILL-022",
+      "name": "Check Cloth",
+      "category": "Housekeeping",
+      "subcategory": "Cloths, Sponges, Gloves & Masks",
+      "unit": "nos",
+      "clarification": "Confirm variant, pack conversion and whether rate is customer-specific. "
+    },
+    {
+      "code": "BILL-023",
+      "name": "CLOTH COVER A4",
+      "category": "Housekeeping",
+      "subcategory": "Cloths, Sponges, Gloves & Masks",
+      "unit": "nos",
+      "clarification": "Confirm variant, pack conversion and whether rate is customer-specific. "
+    },
+    {
+      "code": "BILL-024",
+      "name": "Cloth Line Cover A3",
+      "category": "Housekeeping",
+      "subcategory": "Cloths, Sponges, Gloves & Masks",
+      "unit": "nos",
+      "clarification": "Confirm variant, pack conversion and whether rate is customer-specific. "
+    },
+    {
+      "code": "BILL-025",
+      "name": "Coline Spray 500 Ml",
+      "category": "Housekeeping",
+      "subcategory": "Cleaning Chemicals",
+      "unit": "nos",
+      "clarification": "Confirm variant, pack conversion and whether rate is customer-specific. Spelling as shown"
+    },
+    {
+      "code": "BILL-026",
+      "name": "COLOUR SHEET A4",
+      "category": "Office Stationery",
+      "subcategory": "Paper & Sheets",
+      "unit": "pkt",
+      "clarification": "Confirm variant, pack conversion and whether rate is customer-specific. "
+    },
+    {
+      "code": "BILL-027",
+      "name": "Computer Label A4 Fine",
+      "category": "Office Stationery",
+      "subcategory": "Tapes, Labels & Sticky Notes",
+      "unit": "pkt",
+      "clarification": "Confirm variant, pack conversion and whether rate is customer-specific. "
+    },
+    {
+      "code": "BILL-028",
+      "name": "Crayons",
+      "category": "Office Stationery",
+      "subcategory": "Writing Instruments & Markers",
+      "unit": "nos",
+      "clarification": "Confirm variant, pack conversion and whether rate is customer-specific. "
+    },
+    {
+      "code": "BILL-029",
+      "name": "Cutter Ikon 1 Inch Thick",
+      "category": "Office Stationery",
+      "subcategory": "Adhesives, Cutting & Measuring",
+      "unit": "nos",
+      "clarification": "Confirm variant, pack conversion and whether rate is customer-specific. "
+    },
+    {
+      "code": "BILL-030",
+      "name": "Dettol Hand Wash 900 Ml",
+      "category": "Housekeeping",
+      "subcategory": "Cleaning Chemicals",
+      "unit": "nos",
+      "clarification": "Confirm variant, pack conversion and whether rate is customer-specific. "
+    },
+    {
+      "code": "BILL-031",
+      "name": "Dettol Hand Wash Pump",
+      "category": "Housekeeping",
+      "subcategory": "Cleaning Chemicals",
+      "unit": "nos",
+      "clarification": "Confirm variant, pack conversion and whether rate is customer-specific. "
+    },
+    {
+      "code": "BILL-032",
+      "name": "DETTOL REFIL POUCH",
+      "category": "Housekeeping",
+      "subcategory": "Cleaning Chemicals",
+      "unit": "pkt",
+      "clarification": "Confirm variant, pack conversion and whether rate is customer-specific. Spelling as shown"
+    },
+    {
+      "code": "BILL-033",
+      "name": "Double Sided Foam Tape 1 inch",
+      "category": "Office Stationery",
+      "subcategory": "Tapes, Labels & Sticky Notes",
+      "unit": "nos",
+      "clarification": "Confirm variant, pack conversion and whether rate is customer-specific. "
+    },
+    {
+      "code": "BILL-034",
+      "name": "DRAINEX POUCH",
+      "category": "Housekeeping",
+      "subcategory": "Cleaning Chemicals",
+      "unit": "pkt",
+      "clarification": "Confirm variant, pack conversion and whether rate is customer-specific. "
+    },
+    {
+      "code": "BILL-035",
+      "name": "EVER READY BATTERRY AA",
+      "category": "Computer Consumables & Electronics",
+      "subcategory": "Electronics & Accessories",
+      "unit": "nos",
+      "clarification": "Confirm variant, pack conversion and whether rate is customer-specific. Spelling as shown"
+    },
+    {
+      "code": "BILL-036",
+      "name": "Exo Tub Bar",
+      "category": "Housekeeping",
+      "subcategory": "Cleaning Chemicals",
+      "unit": "nos",
+      "clarification": "Confirm variant, pack conversion and whether rate is customer-specific. "
+    },
+    {
+      "code": "BILL-037",
+      "name": "FLAIR PEN",
+      "category": "Office Stationery",
+      "subcategory": "Writing Instruments & Markers",
+      "unit": "nos",
+      "clarification": "Confirm variant, pack conversion and whether rate is customer-specific. "
+    },
+    {
+      "code": "BILL-038",
+      "name": "FLOOR MAT FIBRE BIG/rubber",
+      "category": "Housekeeping",
+      "subcategory": "Cloths, Sponges, Gloves & Masks",
+      "unit": "nos",
+      "clarification": "Confirm variant, pack conversion and whether rate is customer-specific. "
+    },
+    {
+      "code": "BILL-039",
+      "name": "Garbage Cover Medium",
+      "category": "Housekeeping",
+      "subcategory": "Bins, Bags, Mats & Containers",
+      "unit": "pkt",
+      "clarification": "Confirm variant, pack conversion and whether rate is customer-specific. "
+    },
+    {
+      "code": "BILL-040",
+      "name": "Garbage Cover Small",
+      "category": "Housekeeping",
+      "subcategory": "Bins, Bags, Mats & Containers",
+      "unit": "pkt",
+      "clarification": "Confirm variant, pack conversion and whether rate is customer-specific. "
+    },
+    {
+      "code": "BILL-041",
+      "name": "Garbage Cover Xl",
+      "category": "Housekeeping",
+      "subcategory": "Bins, Bags, Mats & Containers",
+      "unit": "pkt",
+      "clarification": "Confirm variant, pack conversion and whether rate is customer-specific. "
+    },
+    {
+      "code": "BILL-042",
+      "name": "Glass Cleaner 5 Ltr",
+      "category": "Housekeeping",
+      "subcategory": "Cleaning Chemicals",
+      "unit": "can",
+      "clarification": "Confirm variant, pack conversion and whether rate is customer-specific. "
+    },
+    {
+      "code": "BILL-043",
+      "name": "Glue Stick",
+      "category": "Office Stationery",
+      "subcategory": "Adhesives, Cutting & Measuring",
+      "unit": "nos",
+      "clarification": "Confirm variant, pack conversion and whether rate is customer-specific. "
+    },
+    {
+      "code": "BILL-044",
+      "name": "Godrej Aer Pocket Gel",
+      "category": "Housekeeping",
+      "subcategory": "Air & Urinal Freshness",
+      "unit": "pkt",
+      "clarification": "Confirm variant, pack conversion and whether rate is customer-specific. "
+    },
+    {
+      "code": "BILL-045",
+      "name": "GRAPH SHEET",
+      "category": "Office Stationery",
+      "subcategory": "Paper & Sheets",
+      "unit": "pkt",
+      "clarification": "Confirm variant, pack conversion and whether rate is customer-specific. "
+    },
+    {
+      "code": "BILL-046",
+      "name": "GREEN TEA TWINNINGS PKT OF 100",
+      "category": "Pantry",
+      "subcategory": "Tea & Coffee",
+      "unit": "pkt",
+      "clarification": "Confirm variant, pack conversion and whether rate is customer-specific. "
+    },
+    {
+      "code": "BILL-047",
+      "name": "Harpic Power",
+      "category": "Housekeeping",
+      "subcategory": "Cleaning Chemicals",
+      "unit": "nos",
+      "clarification": "Confirm variant, pack conversion and whether rate is customer-specific. "
+    },
+    {
+      "code": "BILL-048",
+      "name": "HP 730 130 ML MAT BLK",
+      "category": "Housekeeping",
+      "subcategory": "Cloths, Sponges, Gloves & Masks",
+      "unit": "nos",
+      "clarification": "Confirm variant, pack conversion and whether rate is customer-specific. "
+    },
+    {
+      "code": "BILL-049",
+      "name": "J K COPIER A4",
+      "category": "Office Stationery",
+      "subcategory": "Paper & Sheets",
+      "unit": "pkt",
+      "clarification": "Confirm variant, pack conversion and whether rate is customer-specific. "
+    },
+    {
+      "code": "BILL-050",
+      "name": "J K Copier A4 70 Gsm",
+      "category": "Office Stationery",
+      "subcategory": "Paper & Sheets",
+      "unit": "pkt",
+      "clarification": "Confirm variant, pack conversion and whether rate is customer-specific. "
+    },
+    {
+      "code": "BILL-051",
+      "name": "J K EXCEL BOND 100 GSM A4",
+      "category": "Office Stationery",
+      "subcategory": "Paper & Sheets",
+      "unit": "pkt",
+      "clarification": "Confirm variant, pack conversion and whether rate is customer-specific. "
+    },
+    {
+      "code": "BILL-052",
+      "name": "J K Excel Bond 85 Gsm",
+      "category": "Office Stationery",
+      "subcategory": "Paper & Sheets",
+      "unit": "pkt",
+      "clarification": "Confirm variant, pack conversion and whether rate is customer-specific. "
+    },
+    {
+      "code": "BILL-053",
+      "name": "KG Card Board Thick Heavy",
+      "category": "Office Stationery",
+      "subcategory": "Paper & Sheets",
+      "unit": "nos",
+      "clarification": "Confirm variant, pack conversion and whether rate is customer-specific. HSN alignment uncertain"
+    },
+    {
+      "code": "BILL-054",
+      "name": "KITCHEN WIPES",
+      "category": "Housekeeping",
+      "subcategory": "Cloths, Sponges, Gloves & Masks",
+      "unit": "nos",
+      "clarification": "Confirm variant, pack conversion and whether rate is customer-specific. GST as shown on invoice"
+    },
+    {
+      "code": "BILL-055",
+      "name": "Lifebuoy Hand Wash",
+      "category": "Needs category confirmation",
+      "subcategory": "Needs subcategory confirmation",
+      "unit": "nos",
+      "clarification": "Confirm variant, pack conversion and whether rate is customer-specific. "
+    },
+    {
+      "code": "BILL-056",
+      "name": "Lizol 1 Ltr",
+      "category": "Housekeeping",
+      "subcategory": "Cleaning Chemicals",
+      "unit": "nos",
+      "clarification": "Confirm variant, pack conversion and whether rate is customer-specific. "
+    },
+    {
+      "code": "BILL-057",
+      "name": "MICRO FIBRE CLOTH",
+      "category": "Housekeeping",
+      "subcategory": "Cloths, Sponges, Gloves & Masks",
+      "unit": "nos",
+      "clarification": "Confirm variant, pack conversion and whether rate is customer-specific. "
+    },
+    {
+      "code": "BILL-058",
+      "name": "MILTON FLAST 1/2LTRS",
+      "category": "Needs category confirmation",
+      "subcategory": "Needs subcategory confirmation",
+      "unit": "nos",
+      "clarification": "Confirm variant, pack conversion and whether rate is customer-specific. Description spelling uncertain; possibly FLASK"
+    },
+    {
+      "code": "BILL-059",
+      "name": "Mop Refill",
+      "category": "Housekeeping",
+      "subcategory": "Mops, Brooms, Brushes & Wipers",
+      "unit": "nos",
+      "clarification": "Confirm variant, pack conversion and whether rate is customer-specific. "
+    },
+    {
+      "code": "BILL-060",
+      "name": "Mop Stick Thread Metal Rod",
+      "category": "Housekeeping",
+      "subcategory": "Mops, Brooms, Brushes & Wipers",
+      "unit": "nos",
+      "clarification": "Confirm variant, pack conversion and whether rate is customer-specific. "
+    },
+    {
+      "code": "BILL-061",
+      "name": "NANDI BOX FILE 955",
+      "category": "Office Stationery",
+      "subcategory": "Files, Folders, Envelopes & Index",
+      "unit": "nos",
+      "clarification": "Confirm variant, pack conversion and whether rate is customer-specific. "
+    },
+    {
+      "code": "BILL-062",
+      "name": "NESCAFE COFFEE 200 G",
+      "category": "Pantry",
+      "subcategory": "Tea & Coffee",
+      "unit": "pkt",
+      "clarification": "Confirm variant, pack conversion and whether rate is customer-specific. "
+    },
+    {
+      "code": "BILL-063",
+      "name": "Nescafe Small Sachets Pkts",
+      "category": "Pantry",
+      "subcategory": "Tea & Coffee",
+      "unit": "pkt",
+      "clarification": "Confirm variant, pack conversion and whether rate is customer-specific. HSN as shown; may be truncated"
+    },
+    {
+      "code": "BILL-064",
+      "name": "OMEGA ALTOP DAMPER",
+      "category": "Needs category confirmation",
+      "subcategory": "Needs subcategory confirmation",
+      "unit": "nos",
+      "clarification": "Confirm variant, pack conversion and whether rate is customer-specific. "
+    },
+    {
+      "code": "BILL-065",
+      "name": "OMEGA TRAY SET",
+      "category": "Needs category confirmation",
+      "subcategory": "Needs subcategory confirmation",
+      "unit": "nos",
+      "clarification": "Confirm variant, pack conversion and whether rate is customer-specific. "
+    },
+    {
+      "code": "BILL-066",
+      "name": "ORIGAMI /PREIMIER TISSUE BOX",
+      "category": "Housekeeping",
+      "subcategory": "Tissue & Hygiene Paper",
+      "unit": "pkt",
+      "clarification": "Confirm variant, pack conversion and whether rate is customer-specific. Spelling as shown"
+    },
+    {
+      "code": "BILL-067",
+      "name": "PAPER CUP 90 ML",
+      "category": "Pantry",
+      "subcategory": "Pantry Disposables & Tools",
+      "unit": "pkt",
+      "clarification": "Confirm variant, pack conversion and whether rate is customer-specific. "
+    },
+    {
+      "code": "BILL-068",
+      "name": "Paper Cup ITC 150 Ml",
+      "category": "Pantry",
+      "subcategory": "Pantry Disposables & Tools",
+      "unit": "pkt",
+      "clarification": "Confirm variant, pack conversion and whether rate is customer-specific. "
+    },
+    {
+      "code": "BILL-069",
+      "name": "Paper Plate",
+      "category": "Pantry",
+      "subcategory": "Pantry Disposables & Tools",
+      "unit": "pkt",
+      "clarification": "Confirm variant, pack conversion and whether rate is customer-specific. HSN reading uncertain"
+    },
+    {
+      "code": "BILL-070",
+      "name": "PARRYS/MADDUR SUGAR 1 KG",
+      "category": "Pantry",
+      "subcategory": "Sugar, Jaggery & Milk",
+      "unit": "pkt",
+      "clarification": "Confirm variant, pack conversion and whether rate is customer-specific. "
+    },
+    {
+      "code": "BILL-071",
+      "name": "Pen Nataraj Mist",
+      "category": "Office Stationery",
+      "subcategory": "Writing Instruments & Markers",
+      "unit": "pkt",
+      "clarification": "Confirm variant, pack conversion and whether rate is customer-specific. "
+    },
+    {
+      "code": "BILL-072",
+      "name": "Phenoyl 1 Ltr",
+      "category": "Housekeeping",
+      "subcategory": "Cleaning Chemicals",
+      "unit": "nos",
+      "clarification": "Confirm variant, pack conversion and whether rate is customer-specific. Spelling as shown"
+    },
+    {
+      "code": "BILL-073",
+      "name": "Phenoyl Herbal 5 Ltr",
+      "category": "Housekeeping",
+      "subcategory": "Cleaning Chemicals",
+      "unit": "nos",
+      "clarification": "Confirm variant, pack conversion and whether rate is customer-specific. Spelling as shown"
+    },
+    {
+      "code": "BILL-074",
+      "name": "PICKLE",
+      "category": "Pantry",
+      "subcategory": "Biscuits & Snacks",
+      "unit": "nos",
+      "clarification": "Confirm variant, pack conversion and whether rate is customer-specific. "
+    },
+    {
+      "code": "BILL-075",
+      "name": "Plastic Clear Sheet A4 Thick",
+      "category": "Office Stationery",
+      "subcategory": "Paper & Sheets",
+      "unit": "nos",
+      "clarification": "Confirm variant, pack conversion and whether rate is customer-specific. "
+    },
+    {
+      "code": "BILL-076",
+      "name": "Plastic Clear Sheet F/s",
+      "category": "Office Stationery",
+      "subcategory": "Paper & Sheets",
+      "unit": "nos",
+      "clarification": "Confirm variant, pack conversion and whether rate is customer-specific. Description suffix and HSN reading uncertain"
+    },
+    {
+      "code": "BILL-077",
+      "name": "Plotter Roll 24 inch",
+      "category": "Office Stationery",
+      "subcategory": "Paper & Sheets",
+      "unit": "nos",
+      "clarification": "Confirm variant, pack conversion and whether rate is customer-specific. "
+    },
+    {
+      "code": "BILL-078",
+      "name": "PLOTTTER ROLL 36 INCH",
+      "category": "Needs category confirmation",
+      "subcategory": "Needs subcategory confirmation",
+      "unit": "nos",
+      "clarification": "Confirm variant, pack conversion and whether rate is customer-specific. Spelling as shown"
+    },
+    {
+      "code": "BILL-079",
+      "name": "Post It Pad 3 x 5",
+      "category": "Office Stationery",
+      "subcategory": "Tapes, Labels & Sticky Notes",
+      "unit": "pkt",
+      "clarification": "Confirm variant, pack conversion and whether rate is customer-specific. "
+    },
+    {
+      "code": "BILL-080",
+      "name": "Refil Pentel",
+      "category": "Office Stationery",
+      "subcategory": "Writing Instruments & Markers",
+      "unit": "nos",
+      "clarification": "Confirm variant, pack conversion and whether rate is customer-specific. Spelling as shown"
+    },
+    {
+      "code": "BILL-081",
+      "name": "Room Freshner",
+      "category": "Housekeeping",
+      "subcategory": "Air & Urinal Freshness",
+      "unit": "nos",
+      "clarification": "Confirm variant, pack conversion and whether rate is customer-specific. Spelling as shown"
+    },
+    {
+      "code": "BILL-082",
+      "name": "Rubber Band Nylon",
+      "category": "Office Stationery",
+      "subcategory": "Clips, Pins & Fasteners",
+      "unit": "pkt",
+      "clarification": "Confirm variant, pack conversion and whether rate is customer-specific. "
+    },
+    {
+      "code": "BILL-083",
+      "name": "Rulled Sheet",
+      "category": "Office Stationery",
+      "subcategory": "Paper & Sheets",
+      "unit": "pkt",
+      "clarification": "Confirm variant, pack conversion and whether rate is customer-specific. Spelling as shown"
+    },
+    {
+      "code": "BILL-084",
+      "name": "Rulled Sheet Cut",
+      "category": "Office Stationery",
+      "subcategory": "Paper & Sheets",
+      "unit": "pkt",
+      "clarification": "Confirm variant, pack conversion and whether rate is customer-specific. Spelling as shown"
+    },
+    {
+      "code": "BILL-085",
+      "name": "Satin Ribbon",
+      "category": "Office Stationery",
+      "subcategory": "Clips, Pins & Fasteners",
+      "unit": "nos",
+      "clarification": "Confirm variant, pack conversion and whether rate is customer-specific. "
+    },
+    {
+      "code": "BILL-086",
+      "name": "SAUCE",
+      "category": "Pantry",
+      "subcategory": "Biscuits & Snacks",
+      "unit": "pkt",
+      "clarification": "Confirm variant, pack conversion and whether rate is customer-specific. "
+    },
+    {
+      "code": "BILL-087",
+      "name": "Scal Oil 1 Ltr",
+      "category": "Needs category confirmation",
+      "subcategory": "Needs subcategory confirmation",
+      "unit": "nos",
+      "clarification": "Confirm variant, pack conversion and whether rate is customer-specific. Description reading uncertain"
+    },
+    {
+      "code": "BILL-088",
+      "name": "Scissor Medium",
+      "category": "Office Stationery",
+      "subcategory": "Adhesives, Cutting & Measuring",
+      "unit": "nos",
+      "clarification": "Confirm variant, pack conversion and whether rate is customer-specific. "
+    },
+    {
+      "code": "BILL-089",
+      "name": "Scrub Steel",
+      "category": "Housekeeping",
+      "subcategory": "Mops, Brooms, Brushes & Wipers",
+      "unit": "nos",
+      "clarification": "Confirm variant, pack conversion and whether rate is customer-specific. "
+    },
+    {
+      "code": "BILL-090",
+      "name": "Spring File Chettiars Thick",
+      "category": "Office Stationery",
+      "subcategory": "Files, Folders, Envelopes & Index",
+      "unit": "nos",
+      "clarification": "Confirm variant, pack conversion and whether rate is customer-specific. Spelling as shown"
+    },
+    {
+      "code": "BILL-091",
+      "name": "Spring File Thick",
+      "category": "Office Stationery",
+      "subcategory": "Files, Folders, Envelopes & Index",
+      "unit": "nos",
+      "clarification": "Confirm variant, pack conversion and whether rate is customer-specific. "
+    },
+    {
+      "code": "BILL-092",
+      "name": "SUGAR",
+      "category": "Pantry",
+      "subcategory": "Sugar, Jaggery & Milk",
+      "unit": "pkt",
+      "clarification": "Confirm variant, pack conversion and whether rate is customer-specific. "
+    },
+    {
+      "code": "BILL-093",
+      "name": "SURF/HENKO SOAP POWDER",
+      "category": "Housekeeping",
+      "subcategory": "Cleaning Chemicals",
+      "unit": "pkt",
+      "clarification": "Confirm variant, pack conversion and whether rate is customer-specific. "
+    },
+    {
+      "code": "BILL-094",
+      "name": "TABLE CALENDER 2027",
+      "category": "Office Stationery",
+      "subcategory": "Books, Registers, Pads & Calendars",
+      "unit": "nos",
+      "clarification": "Confirm variant, pack conversion and whether rate is customer-specific. Spelling as shown"
+    },
+    {
+      "code": "BILL-095",
+      "name": "Tea Powder 500 Grms",
+      "category": "Pantry",
+      "subcategory": "Tea & Coffee",
+      "unit": "pkt",
+      "clarification": "Confirm variant, pack conversion and whether rate is customer-specific. "
+    },
+    {
+      "code": "BILL-096",
+      "name": "Thread Roll",
+      "category": "Office Stationery",
+      "subcategory": "Clips, Pins & Fasteners",
+      "unit": "pkt",
+      "clarification": "Confirm variant, pack conversion and whether rate is customer-specific. "
+    },
+    {
+      "code": "BILL-097",
+      "name": "Tissue Paper Pkt 100 Nos",
+      "category": "Housekeeping",
+      "subcategory": "Tissue & Hygiene Paper",
+      "unit": "pkt",
+      "clarification": "Confirm variant, pack conversion and whether rate is customer-specific. "
+    },
+    {
+      "code": "BILL-098",
+      "name": "Toilet Cleaning Brush Heary",
+      "category": "Housekeeping",
+      "subcategory": "Mops, Brooms, Brushes & Wipers",
+      "unit": "nos",
+      "clarification": "Confirm variant, pack conversion and whether rate is customer-specific. Spelling as shown"
+    },
+    {
+      "code": "BILL-099",
+      "name": "Toilet Tissue Roll",
+      "category": "Housekeeping",
+      "subcategory": "Tissue & Hygiene Paper",
+      "unit": "pkt",
+      "clarification": "Confirm variant, pack conversion and whether rate is customer-specific. "
+    },
+    {
+      "code": "BILL-100",
+      "name": "Unomax Pen",
+      "category": "Office Stationery",
+      "subcategory": "Writing Instruments & Markers",
+      "unit": "nos",
+      "clarification": "Confirm variant, pack conversion and whether rate is customer-specific. "
+    },
+    {
+      "code": "BILL-101",
+      "name": "Vim Bar",
+      "category": "Housekeeping",
+      "subcategory": "Cleaning Chemicals",
+      "unit": "nos",
+      "clarification": "Confirm variant, pack conversion and whether rate is customer-specific. "
+    },
+    {
+      "code": "BILL-102",
+      "name": "Vim Drop",
+      "category": "Housekeeping",
+      "subcategory": "Cleaning Chemicals",
+      "unit": "nos",
+      "clarification": "Confirm variant, pack conversion and whether rate is customer-specific. "
+    },
+    {
+      "code": "BILL-103",
+      "name": "WALL CALENDER 2027",
+      "category": "Office Stationery",
+      "subcategory": "Books, Registers, Pads & Calendars",
+      "unit": "nos",
+      "clarification": "Confirm variant, pack conversion and whether rate is customer-specific. Spelling as shown"
+    },
+    {
+      "code": "BILL-104",
+      "name": "WATER GLASS 250 ML",
+      "category": "Pantry",
+      "subcategory": "Pantry Disposables & Tools",
+      "unit": "pkt",
+      "clarification": "Confirm variant, pack conversion and whether rate is customer-specific. GST as shown on invoice"
+    },
+    {
+      "code": "BILL-105",
+      "name": "White Board Marker Black",
+      "category": "Office Stationery",
+      "subcategory": "Writing Instruments & Markers",
+      "unit": "nos",
+      "clarification": "Confirm variant, pack conversion and whether rate is customer-specific. "
+    },
+    {
+      "code": "BILL-106",
+      "name": "White Chalk Dustless",
+      "category": "Office Stationery",
+      "subcategory": "School & Art",
+      "unit": "box",
+      "clarification": "Confirm variant, pack conversion and whether rate is customer-specific. "
+    },
+    {
+      "code": "BILL-107",
+      "name": "WOODEN SPOON/FORK",
+      "category": "Pantry",
+      "subcategory": "Pantry Disposables & Tools",
+      "unit": "pkt",
+      "clarification": "Confirm variant, pack conversion and whether rate is customer-specific. "
+    }
+  ],
+  "aliases": [
+    {
+      "words": "Besleri / Bislary / Bisleri",
+      "standard": "Bisleri packaged drinking water",
+      "confirm": "Bottle size and bottles per case"
+    },
+    {
+      "words": "A4 copier / A4 paper / xerox sheet",
+      "standard": "Copier Paper A4",
+      "confirm": "Brand, GSM, pkt or box conversion"
+    },
+    {
+      "words": "A3 copier",
+      "standard": "Copier Paper A3",
+      "confirm": "Brand, GSM, pkt or box conversion"
+    },
+    {
+      "words": "White bord marketer",
+      "standard": "Whiteboard Marker",
+      "confirm": "Colour and brand"
+    },
+    {
+      "words": "C fold tissue paper",
+      "standard": "C-Fold Tissue",
+      "confirm": "Packets per box"
+    },
+    {
+      "words": "TissuNapkin",
+      "standard": "Tissue Napkin",
+      "confirm": "Pack/bundle size"
+    },
+    {
+      "words": "kichan wipe",
+      "standard": "Kitchen Wipe",
+      "confirm": "Type and pack size"
+    },
+    {
+      "words": "coffe mixing stick",
+      "standard": "Coffee Mixing Stick",
+      "confirm": "Pack count"
+    },
+    {
+      "words": "nescoffee / Nescafe",
+      "standard": "Nescafe Coffee",
+      "confirm": "Weight, sachet or jar/packet"
+    },
+    {
+      "words": "Twings lemon",
+      "standard": "Twinings Lemon Tea (probable)",
+      "confirm": "Confirm brand and pack count"
+    },
+    {
+      "words": "Taj tea",
+      "standard": "Taj Mahal Tea (probable)",
+      "confirm": "Confirm exact product and pack"
+    },
+    {
+      "words": "Both cloth",
+      "standard": "Two cleaning cloth types (from photo)",
+      "confirm": "Which two cloth types; quantity for each"
+    },
+    {
+      "words": "Water cup / Tea cup",
+      "standard": "Paper Cup",
+      "confirm": "Cup size and pack count"
+    },
+    {
+      "words": "Red pen Dark",
+      "standard": "Red Pen",
+      "confirm": "Brand/model and meaning of Dark"
+    },
+    {
+      "words": "Voucher file (photo)",
+      "standard": "Voucher File",
+      "confirm": "Confirm exact file from photo"
+    },
+    {
+      "words": "Soft cleaning cloth (no yellow fabric)",
+      "standard": "Soft Cleaning Cloth",
+      "confirm": "Material/colour preference must be retained"
+    }
+  ]
+}

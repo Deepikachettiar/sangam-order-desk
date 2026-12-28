@@ -1,0 +1,183 @@
+const ALIASES = [
+  [/besleri|bislary|bisleri/i, "Bisleri packaged drinking water", "Confirm bottle size and bottles per case/pkt"],
+  [/white\s*bord\s*marketer|whiteboard\s*marker/i, "Whiteboard Marker", "Confirm colour and brand"],
+  [/c\s*fold\s*tissue/i, "C-Fold Tissue", "Confirm packets per box"],
+  [/tissu\s*napkin|tissue\s*napkin/i, "Tissue Napkin", "Confirm packets per bundle"],
+  [/kichan\s*wipe|kitchen\s*wipe/i, "Kitchen Wipe", "Confirm type/pack"],
+  [/coffe\s*mixing\s*stick|coffee\s*mixing\s*stick/i, "Coffee Mixing Stick", "Confirm pack count"],
+  [/nescoffee|nescafe/i, "Nescafe Coffee", "Confirm weight/type"],
+  [/twings|twinings/i, "Twinings Lemon Tea (probable)", "Confirm brand and pack count"],
+  [/jk\s*a4|a4\s*copier|a4\s*paper|a4\s*sheet|xerox\s*sheet/i, "Copier Paper A4", "Confirm brand, GSM, packets per box"],
+  [/a3\s*copier|a3\s*paper/i, "Copier Paper A3", "Confirm brand, GSM, packets per box"],
+  [/parle\s*g/i, "Parle-G Biscuits", "Confirm pack size"],
+  [/bourbon/i, "Bourbon Biscuits", "Confirm pack size"],
+  [/sugar/i, "Sugar", "Confirm packet weight"],
+  [/wooden\s*spoon/i, "Wooden Spoon", "Confirm pack count"],
+  [/voucher\s*file/i, "Voucher File", "Confirm exact file; photo orders need human check"],
+  [/lemon\s*squeezer/i, "Lemon Squeezer", ""],
+  [/water\s*cup/i, "Paper Cup - water", "Confirm size/pack"],
+  [/tea\s*cup/i, "Paper Cup - tea", "Confirm size/pack"],
+  [/red\s*pen/i, "Red Pen", "Confirm brand/model"],
+  [/both\s*cloth/i, "Two cleaning cloth types (from photo)", "Which two cloth types?"],
+  [/water\s*bottles?/i, "Packaged Drinking Water", "Confirm brand and bottle size"]
+];
+const UNIT_RE = /(\d+(?:\.\d+)?)\s*(?:x\s*)?(case|cases|box|boxes|pkt|pkts|packet|packets|nos|no|bundle|bundles|bottle|bottles|can|roll|rolls|ream|reams|kg)\b/i;
+
+function parseOrder(text) {
+  const lines = [];
+  for (const raw0 of String(text || "").split(/[\n;]+/)) {
+    const raw = raw0.trim().replace(/^[-•\s]+/, "");
+    if (!raw || /^test order/i.test(raw) || /^hi+\.?$/i.test(raw)) continue;
+    const low = raw.toLowerCase();
+    const colours = [...low.matchAll(/(red|black|blue|green)\s*=\s*(\d+(?:\.\d+)?)/g)];
+    if (colours.length && /marker|marketer/.test(low)) {
+      for (const [, colour, qty] of colours) lines.push({ customer_text: raw, item: `Whiteboard Marker ${colour[0].toUpperCase()}${colour.slice(1)}`, qty: Number(qty), unit: "nos", status: "Needs confirmation", question: "Confirm brand" });
+      continue;
+    }
+    const m = raw.match(UNIT_RE) || raw.match(/(?:add|send)\s+(\d+(?:\.\d+)?)\b/i);
+    const qty = m ? Number(m[1]) : null;
+    let unit = m && m[2] ? m[2].toLowerCase() : (m ? "nos" : "");
+    unit = ({ cases: "case", boxes: "box", pkts: "pkt", packets: "pkt", packet: "pkt", bundles: "bundle", bottles: "bottle", rolls: "roll", reams: "ream", no: "nos" })[unit] || unit;
+    let item = null, question = "";
+    for (const [re, standard, q] of ALIASES) if (re.test(raw)) { item = standard; question = q; break; }
+    if (item && item.includes("Bisleri")) {
+      const size = low.match(/(250|500|1000|1\s*ltr|1\s*litre)/);
+      if (size) item = (size[1] === "250" || size[1] === "500") ? `Bisleri Water ${size[1]} ml` : "Bisleri Water 1 litre";
+    }
+    let status = "Ready to review";
+    if (!item) { item = "Unmatched item"; status = "Needs confirmation"; question = "Which Sangam product is this?"; }
+    if (qty === null) { status = "Needs confirmation"; question = `${question} Quantity missing.`.trim(); }
+    if (!unit) { status = "Needs confirmation"; question = `${question} Unit missing (case/box/pkt/nos?).`.trim(); }
+    if (question) status = "Needs confirmation";
+    lines.push({ customer_text: raw, item, qty, unit, status, question });
+  }
+  return lines;
+}
+
+async function ensureTables(env) {
+  await env.DB.batch([
+    env.DB.prepare("CREATE TABLE IF NOT EXISTS inbox (id INTEGER PRIMARY KEY AUTOINCREMENT, message_id TEXT UNIQUE, kind TEXT, body TEXT, raw_json TEXT, created_at TEXT DEFAULT CURRENT_TIMESTAMP)"),
+    env.DB.prepare("CREATE TABLE IF NOT EXISTS customer_rates (customer_code TEXT, item TEXT, unit TEXT, default_rate REAL, last_rate REAL, updated_at TEXT DEFAULT CURRENT_TIMESTAMP, PRIMARY KEY(customer_code,item,unit))"),
+    env.DB.prepare("CREATE TABLE IF NOT EXISTS rate_history (id INTEGER PRIMARY KEY AUTOINCREMENT, customer_code TEXT, item TEXT, unit TEXT, old_rate REAL, new_rate REAL, stored_as_default INTEGER, created_at TEXT DEFAULT CURRENT_TIMESTAMP)"),
+    env.DB.prepare("CREATE TABLE IF NOT EXISTS catalogue_items (id INTEGER PRIMARY KEY AUTOINCREMENT, name TEXT UNIQUE, category TEXT, subcategory TEXT, unit TEXT, aliases TEXT, created_at TEXT DEFAULT CURRENT_TIMESTAMP)"),
+    env.DB.prepare("CREATE TABLE IF NOT EXISTS orders (id INTEGER PRIMARY KEY AUTOINCREMENT, customer_code TEXT, raw_text TEXT, lines_json TEXT, status TEXT, created_at TEXT DEFAULT CURRENT_TIMESTAMP)")
+  ]);
+}
+function authorised(request, env) {
+  return env.DASHBOARD_KEY && request.headers.get("x-dashboard-key") === env.DASHBOARD_KEY;
+}
+
+const DASHBOARD = `<!doctype html><html><head><meta charset=utf-8><meta name=viewport content="width=device-width,initial-scale=1"><title>Sangam Order Desk</title>
+<style>body{font-family:Arial;margin:20px;color:#17365d;background:#f4f7fb}h1{margin:0}.card{background:white;border-radius:14px;padding:16px;margin:14px 0;box-shadow:0 2px 10px #0001}textarea{width:100%;height:110px}table{border-collapse:collapse;width:100%}td,th{border:1px solid #b4c6e7;padding:7px;text-align:left}input{width:90px;padding:6px}.warn{background:#fff2cc}button{background:#2e75b6;color:white;border:0;padding:10px 15px;border-radius:8px;margin:5px;cursor:pointer}.msg{white-space:pre-wrap;border-bottom:1px solid #ddd;padding:8px;cursor:pointer}.msg:hover{background:#eef4fb}@media print{button,textarea,#inboxCard,#keyCard{display:none}}</style></head>
+<body><h1>Sangam Order Desk</h1><p>Live WhatsApp inbox → clean order rows. Customer codes only. No automatic replies.</p>
+<div class=card id=keyCard><label>Dashboard key <input id=key type=password style="width:220px"></label><button onclick="saveKey()">Unlock</button><button onclick="loadInbox()">Refresh inbox</button><span id=msg></span></div>
+<div class=card id=inboxCard><h2>Live inbox</h2><div id=inbox>Unlock to load.</div></div>
+<div class=card><h2>Order review</h2><label>Customer code <input id=customer value=CUST-001></label>
+<textarea id=raw placeholder="Click an inbox message, or paste an order here"></textarea><br>
+<button onclick=parseOrder()>Read order</button><button onclick=saveOrder()>Save order</button><button onclick=window.print()>Print bill draft</button>
+<div id=out></div></div>
+<div class=card><h2>Add new item</h2>
+<input id=newName placeholder="Item name" style="width:200px"> <input id=newCat placeholder="Category" style="width:150px"> <input id=newSub placeholder="Subcategory" style="width:150px"> <input id=newUnit placeholder="Unit" style="width:80px"> <input id=newAliases placeholder="Customer spellings, comma separated" style="width:260px">
+<button onclick=addItem()>Add item</button><div id=items></div></div>
+<div class=card><h2>Saved orders</h2><div id=orders></div></div>
+<script>
+let lines=[];key.value=localStorage.getItem('sangamKey')||'';
+function headers(){return {'Content-Type':'application/json','x-dashboard-key':key.value}}
+function saveKey(){localStorage.setItem('sangamKey',key.value);loadInbox();loadOrders();loadItems()}
+async function loadInbox(){let r=await fetch('/api/inbox',{headers:headers()});if(!r.ok){msg.textContent=' Wrong key';return}msg.textContent=' Unlocked';let rows=await r.json();inbox.innerHTML=rows.map(x=>'<div class=msg onclick="useMsg(this)" data-body="'+encodeURIComponent(x.body)+'"><b>'+x.created_at+'</b> · '+x.kind+'<br>'+x.body.replace(/</g,'&lt;')+'</div>').join('')||'No messages yet'}
+function useMsg(el){raw.value=decodeURIComponent(el.dataset.body);parseOrder()}
+async function parseOrder(){let r=await fetch('/api/parse',{method:'POST',headers:headers(),body:JSON.stringify({customer:customer.value,text:raw.value})});lines=await r.json();render()}
+function render(){out.innerHTML='<table><tr><th>Customer wrote</th><th>Item</th><th>Qty</th><th>Unit</th><th>Previous rate</th><th>Billing rate</th><th>Status / question</th></tr>'+lines.map((l,i)=>'<tr class="'+(l.status.includes('Needs')?'warn':'')+'"><td>'+l.customer_text+'</td><td>'+l.item+'</td><td><input value="'+(l.qty??'')+'" onchange="lines['+i+'].qty=parseFloat(this.value)"></td><td>'+l.unit+'</td><td>'+(l.previous_rate??'')+'</td><td><input value="'+(l.rate??'')+'" onchange="rateChanged('+i+',this.value)"></td><td>'+l.status+'<br>'+(l.question||'')+'</td></tr>').join('')+'</table>'}
+function rateChanged(i,v){let n=parseFloat(v),old=lines[i].previous_rate;lines[i].rate=n;lines[i].store_default=false;if(old!=null&&n!==old)lines[i].store_default=confirm('Price changed. Store this updated price as the default for this customer?\\nYes = update customer default and keep history. No = this bill only.')}
+async function saveOrder(){let r=await fetch('/api/orders',{method:'POST',headers:headers(),body:JSON.stringify({customer:customer.value,text:raw.value,lines})});alert(await r.text());loadOrders()}
+async function addItem(){let r=await fetch('/api/items',{method:'POST',headers:headers(),body:JSON.stringify({name:newName.value,category:newCat.value,subcategory:newSub.value,unit:newUnit.value,aliases:newAliases.value})});alert(await r.text());loadItems()}
+async function loadItems(){let r=await fetch('/api/items',{headers:headers()});if(!r.ok)return;let rows=await r.json();items.innerHTML=rows.map(x=>'<p>'+x.name+' · '+x.category+' / '+x.subcategory+' · '+x.unit+'</p>').join('')}
+async function loadOrders(){let r=await fetch('/api/orders',{headers:headers()});if(!r.ok)return;let o=await r.json();orders.innerHTML=o.map(x=>'<p>#'+x.id+' '+x.customer_code+' · '+x.status+' · '+x.created_at+'</p>').join('')}
+if(key.value){loadInbox();loadOrders();loadItems()}
+</script></body></html>`;
+
+export default {
+  async fetch(request, env) {
+    const url = new URL(request.url);
+    if (url.pathname === "/health") return Response.json({ status: "ok", service: "Sangam Order Desk" });
+    if (url.pathname === "/privacy") return new Response(`<!doctype html><title>Sangam Order Desk Privacy Policy</title><main style="font-family:Arial;max-width:760px;margin:40px auto;line-height:1.6"><h1>Sangam Order Desk Privacy Policy</h1><p>Effective 27 December 2026.</p><p>Sangam Marketing Services uses Sangam Order Desk to receive and process WhatsApp order messages sent to Sangam, including message content, sender phone number/profile details provided by WhatsApp, order details and billing/rate history needed to fulfil orders and payment follow-up.</p><p>Data is used only to process orders, clarify items, prepare bills, provide service and meet legal/accounting duties. Data is not sold. Access is limited to authorised Sangam personnel and service providers needed to operate messaging/hosting.</p><p>Data is retained while needed for orders, accounts and legal records, then deleted or anonymised where practical. Customers may contact Sangam Marketing Services on +91 93412 36418 to request access, correction or deletion subject to legal/accounting retention.</p></main>`, { headers: { "content-type": "text/html; charset=utf-8" } });
+    if (url.pathname === "/" || url.pathname === "/dashboard") return new Response(DASHBOARD, { headers: { "content-type": "text/html; charset=utf-8" } });
+
+    if (url.pathname.startsWith("/api/")) {
+      if (!authorised(request, env)) return Response.json({ error: "unauthorised" }, { status: 401 });
+      await ensureTables(env);
+      if (url.pathname === "/api/inbox" && request.method === "GET") {
+        const { results } = await env.DB.prepare("SELECT id,kind,body,created_at FROM inbox ORDER BY id DESC LIMIT 50").all();
+        return Response.json(results);
+      }
+      if (url.pathname === "/api/parse" && request.method === "POST") {
+        const data = await request.json();
+        const lines = parseOrder(data.text || "");
+        const custom = await env.DB.prepare("SELECT name,aliases FROM catalogue_items").all();
+        for (const l of lines) if (l.item === "Unmatched item") {
+          const hit = (custom.results || []).find(c => [c.name, ...(c.aliases || "").split(",")].some(a => a.trim() && l.customer_text.toLowerCase().includes(a.trim().toLowerCase())));
+          if (hit) { l.item = hit.name; l.question = "Matched from added catalogue item - confirm variant"; }
+        }
+        for (const l of lines) {
+          const row = await env.DB.prepare("SELECT default_rate FROM customer_rates WHERE customer_code=? AND item=? AND unit=?").bind(data.customer || "", l.item, l.unit).first();
+          l.previous_rate = row ? row.default_rate : null; l.rate = l.previous_rate;
+        }
+        return Response.json(lines);
+      }
+      if (url.pathname === "/api/orders" && request.method === "GET") {
+        const { results } = await env.DB.prepare("SELECT id,customer_code,status,created_at FROM orders ORDER BY id DESC LIMIT 50").all();
+        return Response.json(results);
+      }
+      if (url.pathname === "/api/orders" && request.method === "POST") {
+        const data = await request.json();
+        const status = data.lines.some(l => String(l.status).includes("Needs")) ? "Needs confirmation" : "Ready to review";
+        const inserted = await env.DB.prepare("INSERT INTO orders(customer_code,raw_text,lines_json,status) VALUES(?,?,?,?)").bind(data.customer, data.text || "", JSON.stringify(data.lines), status).run();
+        for (const l of data.lines) {
+          if (l.rate === null || l.rate === undefined || l.rate === "") continue;
+          const old = l.previous_rate, store = !!l.store_default;
+          if (old !== null && old !== undefined && Number(l.rate) !== Number(old))
+            await env.DB.prepare("INSERT INTO rate_history(customer_code,item,unit,old_rate,new_rate,stored_as_default) VALUES(?,?,?,?,?,?)").bind(data.customer, l.item, l.unit, old, l.rate, store ? 1 : 0).run();
+          if (old === null || old === undefined || store)
+            await env.DB.prepare("INSERT INTO customer_rates(customer_code,item,unit,default_rate,last_rate) VALUES(?,?,?,?,?) ON CONFLICT(customer_code,item,unit) DO UPDATE SET default_rate=excluded.default_rate,last_rate=excluded.last_rate,updated_at=CURRENT_TIMESTAMP").bind(data.customer, l.item, l.unit, l.rate, l.rate).run();
+          else
+            await env.DB.prepare("UPDATE customer_rates SET last_rate=?,updated_at=CURRENT_TIMESTAMP WHERE customer_code=? AND item=? AND unit=?").bind(l.rate, data.customer, l.item, l.unit).run();
+        }
+        return Response.json({ saved_order_id: inserted.meta.last_row_id, status });
+      }
+      if (url.pathname === "/api/items" && request.method === "GET") {
+        const { results } = await env.DB.prepare("SELECT name,category,subcategory,unit,aliases FROM catalogue_items ORDER BY name").all();
+        return Response.json(results);
+      }
+      if (url.pathname === "/api/items" && request.method === "POST") {
+        const d = await request.json();
+        if (!d.name) return Response.json({ error: "name required" }, { status: 400 });
+        await env.DB.prepare("INSERT INTO catalogue_items(name,category,subcategory,unit,aliases) VALUES(?,?,?,?,?) ON CONFLICT(name) DO UPDATE SET category=excluded.category,subcategory=excluded.subcategory,unit=excluded.unit,aliases=excluded.aliases")
+          .bind(d.name, d.category || "", d.subcategory || "", d.unit || "", d.aliases || "").run();
+        return Response.json({ saved: d.name });
+      }
+      return Response.json({ error: "not found" }, { status: 404 });
+    }
+
+    if (url.pathname !== "/webhooks/whatsapp") return new Response("Not found", { status: 404 });
+    if (request.method === "GET") {
+      const mode = url.searchParams.get("hub.mode"), token = url.searchParams.get("hub.verify_token"), challenge = url.searchParams.get("hub.challenge") || "";
+      if (mode === "subscribe" && env.WHATSAPP_VERIFY_TOKEN && token === env.WHATSAPP_VERIFY_TOKEN)
+        return new Response(challenge, { headers: { "content-type": "text/plain" } });
+      return new Response("Forbidden", { status: 403 });
+    }
+    if (request.method === "POST") {
+      const payload = await request.json().catch(() => ({}));
+      await ensureTables(env);
+      let received = 0;
+      for (const entry of payload.entry || []) for (const change of entry.changes || [])
+        for (const message of [...(change.value?.messages || []), ...(change.value?.message_echoes || [])]) {
+          const body = message.text?.body || `[${message.type || "message"} received - human check]`;
+          const result = await env.DB.prepare("INSERT OR IGNORE INTO inbox (message_id, kind, body, raw_json) VALUES (?, ?, ?, ?)")
+            .bind(message.id || crypto.randomUUID(), message.type || "", body, JSON.stringify(message)).run();
+          if (result.meta.changes) received++;
+        }
+      return Response.json({ received });
+    }
+    return new Response("Method not allowed", { status: 405 });
+  }
+};
