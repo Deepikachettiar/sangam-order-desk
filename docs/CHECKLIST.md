@@ -33,8 +33,8 @@
 
 ## 3. Live inbox dashboard
 
-- [ ] Dashboard deployed on Cloudflare (Workers Builds connected to GitHub; first build triggered)
-- [ ] Dashboard key/login protection
+- [x] Dashboard deployed on Cloudflare via Workers Builds from GitHub (verified live)
+- [x] Dashboard key/login protection (verified: unauthorised without key)
 - [ ] Live inbox list from WhatsApp
 - [ ] Click message → clean order rows
 - [ ] Item matching with customer wording kept beside matched item
