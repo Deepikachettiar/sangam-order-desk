@@ -29,9 +29,11 @@
 - [ ] Complete business verification (higher limits, display name trust)
 - [ ] Generate permanent system-user token and store as secret (needed to send replies)
 
+- [x] GitHub private repo created and code/checklist pushed; progress tracked there
+
 ## 3. Live inbox dashboard
 
-- [ ] Dashboard deployed on Cloudflare (in progress)
+- [ ] Dashboard deployed on Cloudflare (Workers Builds connected to GitHub; first build triggered)
 - [ ] Dashboard key/login protection
 - [ ] Live inbox list from WhatsApp
 - [ ] Click message → clean order rows
