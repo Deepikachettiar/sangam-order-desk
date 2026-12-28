@@ -115,8 +115,9 @@ export default {
         const lines = parseOrder(data.text || "");
         const custom = await env.DB.prepare("SELECT name,aliases FROM catalogue_items").all();
         for (const l of lines) if (l.item === "Unmatched item") {
-          const hit = (custom.results || []).find(c => [c.name, ...(c.aliases || "").split(",")].some(a => a.trim() && l.customer_text.toLowerCase().includes(a.trim().toLowerCase())));
-          if (hit) { l.item = hit.name; l.question = "Matched from added catalogue item - confirm variant"; }
+          let hit = (custom.results || []).find(c => [c.name, ...(c.aliases || "").split(",")].some(a => a.trim() && l.customer_text.toLowerCase().includes(a.trim().toLowerCase())));
+          if (!hit) { const words = l.customer_text.toLowerCase().replace(/[^a-z ]/g, " ").split(/\s+/).filter(w => w.length > 2 && !["pkt","box","case","nos","please","send","add"].includes(w)); let best = 0; for (const c of custom.results || []) { const score = words.filter(w => c.name.toLowerCase().includes(w.replace(/s$/, ""))).length; if (score > best) { best = score; hit = c; } } if (!best) hit = null; }
+          if (hit) { l.item = hit.name; l.question = "Matched from catalogue - confirm exact variant"; }
         }
         for (const l of lines) {
           const row = await env.DB.prepare("SELECT default_rate FROM customer_rates WHERE customer_code=? AND item=? AND unit=?").bind(data.customer || "", l.item, l.unit).first();
