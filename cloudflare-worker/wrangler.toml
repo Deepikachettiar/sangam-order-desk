@@ -3,5 +3,8 @@ main = "src/index.js"
 compatibility_date = "2026-12-27"
 workers_dev = true
 
-# D1 database binding is added after creating sangam-order-desk-db in Cloudflare.
+[[d1_databases]]
+binding = "DB"
+database_name = "sangam-order-desk-db"
+database_id = "d37f794f-30ab-4046-bc20-be0fc3aad123"
 # WHATSAPP_VERIFY_TOKEN is set as a Worker secret, never committed here.
