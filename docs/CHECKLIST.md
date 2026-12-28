@@ -35,25 +35,25 @@
 
 - [x] Dashboard deployed on Cloudflare via Workers Builds from GitHub (verified live)
 - [x] Dashboard key/login protection (verified: unauthorised without key)
-- [ ] Live inbox list from WhatsApp
-- [ ] Click message → clean order rows
-- [ ] Item matching with customer wording kept beside matched item
-- [ ] Needs confirmation flags with exact questions
+- [x] Live inbox list from WhatsApp
+- [x] Click message → clean order rows
+- [x] Item matching with customer wording kept beside matched item
+- [x] Needs confirmation flags with exact questions
 - [ ] Edit quantity/unit/item before saving
-- [ ] Save order with status
-- [ ] Print bill draft
-- [ ] Merge add-on messages into same order
+- [x] Save order with status
+- [x] Print bill draft
+- [x] Merge add-on messages into same order
 - [ ] Attach customer photos to order for human check
 - [ ] Voice-note transcription
 - [ ] Handwritten list image reading
 
 ## 4. Customer rates and billing
 
-- [ ] Customer codes (mapping kept by Sangam, not in chat/memory)
-- [ ] Previous rate per customer/item shown automatically
-- [ ] Price-change prompt: store as customer default? Yes/No
-- [ ] Rate history kept
-- [ ] GST bill draft with CGST/SGST or IGST
+- [x] Customer codes (mapping kept by Sangam, not in chat/memory)
+- [x] Previous rate per customer/item shown automatically
+- [x] Price-change prompt: store as customer default? Yes/No
+- [x] Rate history kept
+- [x] GST bill draft with CGST/SGST or IGST
 - [ ] Discounts and totals
 - [ ] Tally Prime connection against a test copy first
 - [ ] Editable Tally GST bill, print before marking done, store bill copy
