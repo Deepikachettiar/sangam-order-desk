@@ -10,7 +10,7 @@
 - [ ] Confirm pack conversions (case/box/bundle quantities)
 - [ ] Confirm current own-brand range
 - [ ] Confirm whether Design & Print services are still offered
-- [ ] Load final catalogue into live dashboard database
+- [x] Load final catalogue into live dashboard database (155 items verified live)
 
 ## 2. WhatsApp connection
 
