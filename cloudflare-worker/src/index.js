@@ -68,34 +68,75 @@ function authorised(request, env) {
   return env.DASHBOARD_KEY && request.headers.get("x-dashboard-key") === env.DASHBOARD_KEY;
 }
 
-const DASHBOARD = `<!doctype html><html><head><meta charset=utf-8><meta name=viewport content="width=device-width,initial-scale=1"><title>Sangam Order Desk</title>
-<style>body{font-family:Arial;margin:20px;color:#17365d;background:#f4f7fb}h1{margin:0}.card{background:white;border-radius:14px;padding:16px;margin:14px 0;box-shadow:0 2px 10px #0001}textarea{width:100%;height:110px}table{border-collapse:collapse;width:100%}td,th{border:1px solid #b4c6e7;padding:7px;text-align:left}input{width:90px;padding:6px}.warn{background:#fff2cc}button{background:#2e75b6;color:white;border:0;padding:10px 15px;border-radius:8px;margin:5px;cursor:pointer}.msg{white-space:pre-wrap;border-bottom:1px solid #ddd;padding:8px;cursor:pointer}.msg:hover{background:#eef4fb}@media print{button,textarea,#inboxCard,#keyCard{display:none}}</style></head>
-<body><h1>Sangam Order Desk</h1><p>Live WhatsApp inbox → clean order rows. Customer codes only. No automatic replies.</p>
-<div class=card id=keyCard><label>Dashboard key <input id=key type=password style="width:220px"></label><button onclick="saveKey()">Unlock</button><button onclick="loadInbox()">Refresh inbox</button><span id=msg></span></div>
-<div class=card id=inboxCard><h2>Live inbox</h2><div id=inbox>Unlock to load.</div></div>
-<div class=card><h2>Order review</h2><label>Customer code <input id=customer value=CUST-001></label>
-<textarea id=raw placeholder="Click an inbox message, or paste an order here"></textarea><br>
-<button onclick=parseOrder()>Read order</button><button onclick=saveOrder()>Save order</button><button onclick=window.print()>Print bill draft</button><button onclick=sendConfirmation()>Send confirmation on WhatsApp</button>
-<div id=out></div></div>
-<div class=card><h2>Add new item</h2>
-<input id=newName placeholder="Item name" style="width:200px"> <input id=newCat placeholder="Category" style="width:150px"> <input id=newSub placeholder="Subcategory" style="width:150px"> <input id=newUnit placeholder="Unit" style="width:80px"> <input id=newAliases placeholder="Customer spellings, comma separated" style="width:260px">
-<button onclick=addItem()>Add item</button><div id=items></div></div>
-<div class=card><h2>Saved orders</h2><div id=orders></div></div>
+const DASHBOARD = `<!doctype html><html><head><meta charset=utf-8><meta name=viewport content="width=device-width,initial-scale=1"><title>Sangam Order Desk</title><style>
+body{font-family:Arial;margin:0;color:#17365d;background:#eef3fa}header{background:#17365d;color:white;padding:16px 22px}header h1{margin:0;font-size:26px}header p{margin:4px 0 0;opacity:.85}
+nav{display:flex;gap:8px;flex-wrap:wrap;background:white;padding:10px 22px;border-bottom:2px solid #b4c6e7;position:sticky;top:0;z-index:5}
+nav button,.subtabs button{background:#dce9f7;color:#17365d;border:0;padding:10px 16px;border-radius:20px;cursor:pointer;font-weight:bold}
+nav button.active,.subtabs button.active{background:#2e75b6;color:white}
+main{max-width:1100px;margin:18px auto;padding:0 16px}.card{background:white;border-radius:14px;padding:18px;margin:14px 0;box-shadow:0 2px 8px #0001}
+section{display:none}section.active{display:block}.scroll{max-height:55vh;overflow:auto}
+textarea{width:100%;height:110px;box-sizing:border-box}table{border-collapse:collapse;width:100%}td,th{border:1px solid #b4c6e7;padding:7px;text-align:left}
+input{padding:7px}.warn{background:#fff2cc}button.act{background:#2e75b6;color:white;border:0;padding:10px 15px;border-radius:8px;margin:5px;cursor:pointer}
+.msg{white-space:pre-wrap;border-bottom:1px solid #dde6f2;padding:10px;cursor:pointer}.msg:hover{background:#f2f7fd}.badge{background:#17365d;color:white;border-radius:10px;padding:2px 8px;font-size:12px}
+.subtabs{display:flex;gap:8px;margin:10px 0}
+</style></head><body>
+<header><h1>Sangam Order Desk</h1><p>WhatsApp orders to clean rows, rates and GST draft. Human confirms before sending.</p></header>
+<nav>
+<button id=nav-inbox class=active onclick="show('inbox')">Live Inbox</button>
+<button id=nav-review onclick="show('review')">Order Review</button>
+<button id=nav-catalogue onclick="show('catalogue')">Catalogue</button>
+<button id=nav-orders onclick="show('orders')">Saved Orders</button>
+</nav>
+<main>
+<div class=card><label>Dashboard key <input id=key type=password style="width:220px"></label><button class=act onclick="saveKey()">Unlock</button><span id=msg></span></div>
+
+<section id=sec-inbox class=active><div class=card><h2>Live Inbox</h2>
+<div class=subtabs><button id=tab-messages class=active onclick="inboxTab('messages')">Customer Messages</button><button id=tab-status onclick="inboxTab('status')">Delivery Status</button></div>
+<button class=act onclick="loadInbox()">Refresh</button><button class=act onclick="combineSelected()">Combine ticked add-ons into one order</button>
+<div id=inbox class=scroll>Unlock to load.</div></div></section>
+
+<section id=sec-review><div class=card><h2>Order Review & Confirmation</h2>
+<label>Customer code <input id=customer value=CUST-001></label>
+<textarea id=raw placeholder="Click a customer message in Live Inbox, or paste an order here"></textarea><br>
+<button class=act onclick="parseOrder()">Read order</button><button class=act onclick="saveOrder()">Save order</button>
+<button class=act onclick="window.print()">Print bill draft</button><button class=act onclick="sendConfirmation()">Send confirmation on WhatsApp</button>
+<div id=out></div></div></section>
+
+<section id=sec-catalogue><div class=card><h2>Catalogue & Add New Item</h2>
+<input id=newName placeholder="Item name" style="width:200px"> <input id=newCat placeholder="Category" style="width:150px">
+<input id=newSub placeholder="Subcategory" style="width:150px"> <input id=newUnit placeholder="Unit" style="width:80px">
+<input id=newAliases placeholder="Customer spellings, comma separated" style="width:260px">
+<button class=act onclick="addItem()">Add item</button>
+<p><input id=search placeholder="Search catalogue" oninput="loadItems()" style="width:260px"></p>
+<div id=items class=scroll></div></div></section>
+
+<section id=sec-orders><div class=card><h2>Saved Orders</h2><button class=act onclick="loadOrders()">Refresh</button><div id=orders class=scroll></div></div></section>
+</main>
 <script>
-let lines=[];key.value=localStorage.getItem('sangamKey')||'';
-function headers(){return {'Content-Type':'application/json','x-dashboard-key':key.value}}
+let lines=[],inboxRows=[],currentInboxTab='messages',selectedInboxId=null;
+key.value=localStorage.getItem('sangamKey')||'';
+function headers(){return{'Content-Type':'application/json','x-dashboard-key':key.value}}
+function show(name){document.querySelectorAll('section').forEach(s=>s.classList.remove('active'));document.getElementById('sec-'+name).classList.add('active');document.querySelectorAll('nav button').forEach(b=>b.classList.remove('active'));document.getElementById('nav-'+name).classList.add('active')}
+function ist(t){return new Date(t.replace(' ','T')+'Z').toLocaleString('en-IN',{timeZone:'Asia/Kolkata',day:'2-digit',month:'short',hour:'2-digit',minute:'2-digit'})+' IST'}
 function saveKey(){localStorage.setItem('sangamKey',key.value);loadInbox();loadOrders();loadItems()}
-async function loadInbox(){let r=await fetch('/api/inbox',{headers:headers()});if(!r.ok){msg.textContent=' Wrong key';return}msg.textContent=' Unlocked';let rows=await r.json();inbox.innerHTML=rows.map(x=>'<div class=msg><label><input type=checkbox class=pick value="'+encodeURIComponent(x.body)+'"> add-on</label> <span onclick="useMsg(this)" data-body="'+encodeURIComponent(x.body)+'" data-id="'+x.id+'" data-code="'+(x.customer_code||'')+'"><b>'+x.created_at+'</b> · '+x.kind+'<br>'+x.body.replace(/</g,'&lt;')+'</span></div>').join('')||'No messages yet'}
-let selectedInboxId=null;function useMsg(el){selectedInboxId=el.dataset.id;if(el.dataset.code)customer.value=el.dataset.code;raw.value=decodeURIComponent(el.dataset.body);parseOrder()}async function sendConfirmation(){if(!selectedInboxId){alert('Click the customer message in inbox first');return}if(!lines.length){alert('Read the order first');return}let summary='Namaste, Sangam Marketing Services received your order:'+String.fromCharCode(10)+lines.map(l=>'- '+l.item+' x '+(l.qty??'?')+' '+l.unit).join(String.fromCharCode(10))+String.fromCharCode(10)+'Please confirm this is correct.';if(!confirm('Send this exact WhatsApp message?'+String.fromCharCode(10)+String.fromCharCode(10)+summary))return;let r=await fetch('/api/reply',{method:'POST',headers:headers(),body:JSON.stringify({inbox_id:selectedInboxId,text:summary})});alert(await r.text())}function combineSelected(){let parts=[...document.querySelectorAll('.pick:checked')].map(x=>decodeURIComponent(x.value));if(!parts.length){alert('Tick at least one message');return}raw.value=parts.reverse().join(String.fromCharCode(10));parseOrder()}
+async function loadInbox(){let r=await fetch('/api/inbox',{headers:headers()});if(!r.ok){msg.textContent=' Wrong key';return}msg.textContent=' Unlocked';inboxRows=await r.json();renderInbox()}
+function inboxTab(t){currentInboxTab=t;document.getElementById('tab-messages').classList.toggle('active',t==='messages');document.getElementById('tab-status').classList.toggle('active',t==='status');renderInbox()}
+function renderInbox(){let rows=inboxRows.filter(x=>currentInboxTab==='status'?x.kind==='status':x.kind!=='status');
+inbox.innerHTML=rows.map(x=>'<div class=msg>'+(x.kind==='status'?'':'<label><input type=checkbox class=pick value="'+encodeURIComponent(x.body)+'"> add-on</label> ')+'<span onclick="useMsg(this)" data-body="'+encodeURIComponent(x.body)+'" data-id="'+x.id+'" data-code="'+(x.customer_code||'')+'"><b>'+ist(x.created_at)+'</b> <span class=badge>'+x.kind+'</span>'+(x.customer_code?' <b>'+x.customer_code+'</b> · number ending '+x.sender_last4:'')+'<br>'+x.body.replace(/</g,'&lt;')+'</span></div>').join('')||'Nothing here yet'}
+function useMsg(el){selectedInboxId=el.dataset.id;if(el.dataset.code)customer.value=el.dataset.code;raw.value=decodeURIComponent(el.dataset.body);show('review');parseOrder()}
+function combineSelected(){let parts=[...document.querySelectorAll('.pick:checked')].map(x=>decodeURIComponent(x.value));if(!parts.length){alert('Tick at least one message');return}raw.value=parts.reverse().join(String.fromCharCode(10));show('review');parseOrder()}
 async function parseOrder(){let r=await fetch('/api/parse',{method:'POST',headers:headers(),body:JSON.stringify({customer:customer.value,text:raw.value})});lines=await r.json();render()}
-function render(){out.innerHTML='<table><tr><th>Customer wrote</th><th>Item</th><th>Qty</th><th>Unit</th><th>Previous rate</th><th>Billing rate</th><th>Status / question</th></tr>'+lines.map((l,i)=>'<tr class="'+(l.status.includes('Needs')?'warn':'')+'"><td>'+l.customer_text+'</td><td>'+l.item+'</td><td><input value="'+(l.qty??'')+'" onchange="lines['+i+'].qty=parseFloat(this.value)"></td><td>'+l.unit+'</td><td>'+(l.previous_rate??'')+'</td><td><input value="'+(l.rate??'')+'" onchange="rateChanged('+i+',this.value)"></td><td>'+l.status+'<br>'+(l.question||'')+'</td></tr>').join('')+'</table>'+billSummary()}function billSummary(){let sub=lines.reduce((s,l)=>s+(parseFloat(l.qty)||0)*(parseFloat(l.rate)||0),0);let gst=parseFloat(document.getElementById('gstPct')?.value||18);let tax=sub*gst/100;return '<div class=card><h3>GST bill draft</h3><label>GST % <input id=gstPct type=number value='+gst+' onchange=render()></label><p>Subtotal ₹'+sub.toFixed(2)+'<br>CGST '+(gst/2)+'% ₹'+(tax/2).toFixed(2)+'<br>SGST '+(gst/2)+'% ₹'+(tax/2).toFixed(2)+'<br><b>Grand total ₹'+(sub+tax).toFixed(2)+'</b></p><p>Draft only - confirm GST rate per item in Tally before final bill.</p></div>'}
-function rateChanged(i,v){let n=parseFloat(v),old=lines[i].previous_rate;lines[i].rate=n;lines[i].store_default=false;if(old!=null&&n!==old)lines[i].store_default=confirm('Price changed. Store this updated price as the default for this customer?\\nYes = update customer default and keep history. No = this bill only.')}
+function render(){out.innerHTML='<table><tr><th>Customer wrote</th><th>Item</th><th>Qty</th><th>Unit</th><th>Previous rate</th><th>Billing rate</th><th>Status / question</th></tr>'+lines.map((l,i)=>'<tr class="'+(l.status.includes('Needs')?'warn':'')+'"><td>'+l.customer_text+'</td><td>'+l.item+'</td><td><input value="'+(l.qty??'')+'" onchange="lines['+i+'].qty=parseFloat(this.value);render()"></td><td>'+l.unit+'</td><td>'+(l.previous_rate??'')+'</td><td><input value="'+(l.rate??'')+'" onchange="rateChanged('+i+',this.value)"></td><td>'+l.status+'<br>'+(l.question||'')+'</td></tr>').join('')+'</table>'+billSummary()}
+function billSummary(){let sub=lines.reduce((s,l)=>s+(parseFloat(l.qty)||0)*(parseFloat(l.rate)||0),0);let gst=parseFloat(document.getElementById('gstPct')?.value||18);let tax=sub*gst/100;return '<div class=card><h3>GST bill draft</h3><label>GST % <input id=gstPct type=number value='+gst+' onchange=render()></label><p>Subtotal Rs '+sub.toFixed(2)+'<br>CGST '+(gst/2)+'% Rs '+(tax/2).toFixed(2)+'<br>SGST '+(gst/2)+'% Rs '+(tax/2).toFixed(2)+'<br><b>Grand total Rs '+(sub+tax).toFixed(2)+'</b></p><p>Draft only - confirm GST rate per item in Tally.</p></div>'}
+function rateChanged(i,v){let n=parseFloat(v),old=lines[i].previous_rate;lines[i].rate=n;lines[i].store_default=false;if(old!=null&&n!==old)lines[i].store_default=confirm('Price changed. Store this updated price as the default for this customer?');render()}
 async function saveOrder(){let r=await fetch('/api/orders',{method:'POST',headers:headers(),body:JSON.stringify({customer:customer.value,text:raw.value,lines})});alert(await r.text());loadOrders()}
+async function sendConfirmation(){if(!selectedInboxId){alert('Click the customer message in Live Inbox first');return}if(!lines.length){alert('Read the order first');return}let nl=String.fromCharCode(10);let summary='Namaste, Sangam Marketing Services received your order:'+nl+lines.map(l=>'- '+l.item+' x '+(l.qty??'?')+' '+l.unit).join(nl)+nl+'Please confirm this is correct.';if(!confirm('Send this exact WhatsApp message?'+nl+nl+summary))return;let r=await fetch('/api/reply',{method:'POST',headers:headers(),body:JSON.stringify({inbox_id:selectedInboxId,text:summary})});alert(await r.text());setTimeout(loadInbox,3000)}
 async function addItem(){let r=await fetch('/api/items',{method:'POST',headers:headers(),body:JSON.stringify({name:newName.value,category:newCat.value,subcategory:newSub.value,unit:newUnit.value,aliases:newAliases.value})});alert(await r.text());loadItems()}
-async function loadItems(){let r=await fetch('/api/items',{headers:headers()});if(!r.ok)return;let rows=await r.json();items.innerHTML=rows.map(x=>'<p>'+x.name+' · '+x.category+' / '+x.subcategory+' · '+x.unit+'</p>').join('')}
-async function loadOrders(){let r=await fetch('/api/orders',{headers:headers()});if(!r.ok)return;let o=await r.json();orders.innerHTML=o.map(x=>'<p>#'+x.id+' '+x.customer_code+' · '+x.status+' · '+x.created_at+'</p>').join('')}
+async function loadItems(){let r=await fetch('/api/items',{headers:headers()});if(!r.ok)return;let rows=await r.json();let q=(document.getElementById('search')?.value||'').toLowerCase();rows=rows.filter(x=>!q||(x.name+' '+x.category+' '+x.subcategory).toLowerCase().includes(q));items.innerHTML='<p><b>'+rows.length+' items</b></p>'+rows.map(x=>'<p>'+x.name+' · '+x.category+' / '+x.subcategory+' · '+x.unit+'</p>').join('')}
+async function loadOrders(){let r=await fetch('/api/orders',{headers:headers()});if(!r.ok)return;let o=await r.json();orders.innerHTML=o.map(x=>'<p>#'+x.id+' '+x.customer_code+' · '+x.status+' · '+ist(x.created_at)+'</p>').join('')||'No saved orders yet'}
 if(key.value){loadInbox();loadOrders();loadItems()}
 </script></body></html>`;
+
 
 export default {
   async fetch(request, env) {
