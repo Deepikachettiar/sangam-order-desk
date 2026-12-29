@@ -99,7 +99,7 @@ input{padding:7px}.warn{background:#fff2cc}button.act{background:#2e75b6;color:w
 <label>Customer code <input id=customer value=CUST-001></label>
 <textarea id=raw placeholder="Click a customer message in Live Inbox, or paste an order here"></textarea><br>
 <button class=act onclick="parseOrder()">Read order</button><button class=act onclick="saveOrder()">Save order</button>
-<button class=act onclick="window.print()">Print bill draft</button><button class=act onclick="sendConfirmation()">Send confirmation on WhatsApp</button>
+<button class=act onclick="window.print()">Print bill draft</button><button class=act onclick="sendConfirmation()">Send confirmation on WhatsApp</button><button class=act onclick="sendTemplate()">Send template (outside 24h)</button>
 <div id=out></div></div></section>
 
 <section id=sec-catalogue><div class=card><h2>Catalogue & Add New Item</h2>
@@ -131,6 +131,7 @@ function billSummary(){let sub=lines.reduce((s,l)=>s+(parseFloat(l.qty)||0)*(par
 function rateChanged(i,v){let n=parseFloat(v),old=lines[i].previous_rate;lines[i].rate=n;lines[i].store_default=false;if(old!=null&&n!==old)lines[i].store_default=confirm('Price changed. Store this updated price as the default for this customer?');render()}
 async function saveOrder(){let r=await fetch('/api/orders',{method:'POST',headers:headers(),body:JSON.stringify({customer:customer.value,text:raw.value,lines})});alert(await r.text());loadOrders()}
 async function sendConfirmation(){if(!selectedInboxId){alert('Click the customer message in Live Inbox first');return}if(!lines.length){alert('Read the order first');return}let nl=String.fromCharCode(10);let summary='Namaste, Sangam Marketing Services received your order:'+nl+lines.map(l=>'- '+l.item+' x '+(l.qty??'?')+' '+l.unit).join(nl)+nl+'Please confirm this is correct.';if(!confirm('Send this exact WhatsApp message?'+nl+nl+summary))return;let r=await fetch('/api/reply',{method:'POST',headers:headers(),body:JSON.stringify({inbox_id:selectedInboxId,text:summary})});alert(await r.text());setTimeout(loadInbox,3000)}
+async function sendTemplate(){if(!selectedInboxId){alert('Click the customer message first');return}let items=lines.map(l=>l.item+' x '+(l.qty??'?')+' '+l.unit).join(', ');if(!confirm('Send approved order_confirmation template with: '+items))return;let r=await fetch('/api/reply-template',{method:'POST',headers:headers(),body:JSON.stringify({inbox_id:selectedInboxId,template:'order_confirmation',params:['Customer',items]})});alert(await r.text());setTimeout(loadInbox,3000)}
 async function addItem(){let r=await fetch('/api/items',{method:'POST',headers:headers(),body:JSON.stringify({name:newName.value,category:newCat.value,subcategory:newSub.value,unit:newUnit.value,aliases:newAliases.value})});alert(await r.text());loadItems()}
 async function loadItems(){let r=await fetch('/api/items',{headers:headers()});if(!r.ok)return;let rows=await r.json();let q=(document.getElementById('search')?.value||'').toLowerCase();rows=rows.filter(x=>!q||(x.name+' '+x.category+' '+x.subcategory).toLowerCase().includes(q));items.innerHTML='<p><b>'+rows.length+' items</b></p>'+rows.map(x=>'<p>'+x.name+' · '+x.category+' / '+x.subcategory+' · '+x.unit+'</p>').join('')}
 async function loadOrders(){let r=await fetch('/api/orders',{headers:headers()});if(!r.ok)return;let o=await r.json();orders.innerHTML=o.map(x=>'<p>#'+x.id+' '+x.customer_code+' · '+x.status+' · '+ist(x.created_at)+'</p>').join('')||'No saved orders yet'}
@@ -181,6 +182,17 @@ export default {
         const out = await res.json().catch(() => ({}));
         if (!res.ok) return Response.json({ error: "Meta rejected send", detail: out.error?.message || res.status }, { status: 502 });
         return Response.json({ sent: true, message_id: out.messages?.[0]?.id || null });
+      }
+      if (url.pathname === "/api/reply-template" && request.method === "POST") {
+        const data = await request.json();
+        if (!env.WHATSAPP_TOKEN || !env.WHATSAPP_PHONE_ID) return Response.json({ error: "WhatsApp sending not configured yet" }, { status: 503 });
+        const row = await env.DB.prepare("SELECT json_extract(raw_json,'$.from') AS sender FROM inbox WHERE id=?").bind(data.inbox_id).first();
+        if (!row || !row.sender) return Response.json({ error: "Sender not found" }, { status: 404 });
+        const params = (data.params || []).map(v => ({ type: "text", text: String(v).slice(0, 500) }));
+        const res = await fetch(`https://graph.facebook.com/v21.0/${env.WHATSAPP_PHONE_ID}/messages`, { method: "POST", headers: { "Authorization": `Bearer ${env.WHATSAPP_TOKEN}`, "Content-Type": "application/json" }, body: JSON.stringify({ messaging_product: "whatsapp", to: row.sender, type: "template", template: { name: data.template || "order_confirmation", language: { code: "en" }, components: [{ type: "body", parameters: params }] } }) });
+        const out = await res.json().catch(() => ({}));
+        if (!res.ok) return Response.json({ error: "Meta rejected template send", detail: out.error?.message || res.status }, { status: 502 });
+        return Response.json({ sent: true, template: data.template || "order_confirmation" });
       }
       if (url.pathname === "/api/orders" && request.method === "GET") {
         const { results } = await env.DB.prepare("SELECT id,customer_code,status,created_at FROM orders ORDER BY id DESC LIMIT 50").all();
