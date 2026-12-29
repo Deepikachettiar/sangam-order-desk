@@ -74,7 +74,7 @@ const DASHBOARD = `<!doctype html><html><head><meta charset=utf-8><meta name=vie
 <div class=card id=inboxCard><h2>Live inbox</h2><div id=inbox>Unlock to load.</div></div>
 <div class=card><h2>Order review</h2><label>Customer code <input id=customer value=CUST-001></label>
 <textarea id=raw placeholder="Click an inbox message, or paste an order here"></textarea><br>
-<button onclick=parseOrder()>Read order</button><button onclick=saveOrder()>Save order</button><button onclick=window.print()>Print bill draft</button>
+<button onclick=parseOrder()>Read order</button><button onclick=saveOrder()>Save order</button><button onclick=window.print()>Print bill draft</button><button onclick=sendConfirmation()>Send confirmation on WhatsApp</button>
 <div id=out></div></div>
 <div class=card><h2>Add new item</h2>
 <input id=newName placeholder="Item name" style="width:200px"> <input id=newCat placeholder="Category" style="width:150px"> <input id=newSub placeholder="Subcategory" style="width:150px"> <input id=newUnit placeholder="Unit" style="width:80px"> <input id=newAliases placeholder="Customer spellings, comma separated" style="width:260px">
@@ -84,8 +84,8 @@ const DASHBOARD = `<!doctype html><html><head><meta charset=utf-8><meta name=vie
 let lines=[];key.value=localStorage.getItem('sangamKey')||'';
 function headers(){return {'Content-Type':'application/json','x-dashboard-key':key.value}}
 function saveKey(){localStorage.setItem('sangamKey',key.value);loadInbox();loadOrders();loadItems()}
-async function loadInbox(){let r=await fetch('/api/inbox',{headers:headers()});if(!r.ok){msg.textContent=' Wrong key';return}msg.textContent=' Unlocked';let rows=await r.json();inbox.innerHTML=rows.map(x=>'<div class=msg><label><input type=checkbox class=pick value="'+encodeURIComponent(x.body)+'"> add-on</label> <span onclick="useMsg(this)" data-body="'+encodeURIComponent(x.body)+'"><b>'+x.created_at+'</b> · '+x.kind+'<br>'+x.body.replace(/</g,'&lt;')+'</span></div>').join('')||'No messages yet'}
-function useMsg(el){raw.value=decodeURIComponent(el.dataset.body);parseOrder()}function combineSelected(){let parts=[...document.querySelectorAll('.pick:checked')].map(x=>decodeURIComponent(x.value));if(!parts.length){alert('Tick at least one message');return}raw.value=parts.reverse().join(String.fromCharCode(10));parseOrder()}
+async function loadInbox(){let r=await fetch('/api/inbox',{headers:headers()});if(!r.ok){msg.textContent=' Wrong key';return}msg.textContent=' Unlocked';let rows=await r.json();inbox.innerHTML=rows.map(x=>'<div class=msg><label><input type=checkbox class=pick value="'+encodeURIComponent(x.body)+'"> add-on</label> <span onclick="useMsg(this)" data-body="'+encodeURIComponent(x.body)+'" data-id="'+x.id+'"><b>'+x.created_at+'</b> · '+x.kind+'<br>'+x.body.replace(/</g,'&lt;')+'</span></div>').join('')||'No messages yet'}
+let selectedInboxId=null;function useMsg(el){selectedInboxId=el.dataset.id;raw.value=decodeURIComponent(el.dataset.body);parseOrder()}async function sendConfirmation(){if(!selectedInboxId){alert('Click the customer message in inbox first');return}if(!lines.length){alert('Read the order first');return}let summary='Namaste, Sangam Marketing Services received your order:'+String.fromCharCode(10)+lines.map(l=>'- '+l.item+' x '+(l.qty??'?')+' '+l.unit).join(String.fromCharCode(10))+String.fromCharCode(10)+'Please confirm this is correct.';if(!confirm('Send this exact WhatsApp message?'+String.fromCharCode(10)+String.fromCharCode(10)+summary))return;let r=await fetch('/api/reply',{method:'POST',headers:headers(),body:JSON.stringify({inbox_id:selectedInboxId,text:summary})});alert(await r.text())}function combineSelected(){let parts=[...document.querySelectorAll('.pick:checked')].map(x=>decodeURIComponent(x.value));if(!parts.length){alert('Tick at least one message');return}raw.value=parts.reverse().join(String.fromCharCode(10));parseOrder()}
 async function parseOrder(){let r=await fetch('/api/parse',{method:'POST',headers:headers(),body:JSON.stringify({customer:customer.value,text:raw.value})});lines=await r.json();render()}
 function render(){out.innerHTML='<table><tr><th>Customer wrote</th><th>Item</th><th>Qty</th><th>Unit</th><th>Previous rate</th><th>Billing rate</th><th>Status / question</th></tr>'+lines.map((l,i)=>'<tr class="'+(l.status.includes('Needs')?'warn':'')+'"><td>'+l.customer_text+'</td><td>'+l.item+'</td><td><input value="'+(l.qty??'')+'" onchange="lines['+i+'].qty=parseFloat(this.value)"></td><td>'+l.unit+'</td><td>'+(l.previous_rate??'')+'</td><td><input value="'+(l.rate??'')+'" onchange="rateChanged('+i+',this.value)"></td><td>'+l.status+'<br>'+(l.question||'')+'</td></tr>').join('')+'</table>'+billSummary()}function billSummary(){let sub=lines.reduce((s,l)=>s+(parseFloat(l.qty)||0)*(parseFloat(l.rate)||0),0);let gst=parseFloat(document.getElementById('gstPct')?.value||18);let tax=sub*gst/100;return '<div class=card><h3>GST bill draft</h3><label>GST % <input id=gstPct type=number value='+gst+' onchange=render()></label><p>Subtotal ₹'+sub.toFixed(2)+'<br>CGST '+(gst/2)+'% ₹'+(tax/2).toFixed(2)+'<br>SGST '+(gst/2)+'% ₹'+(tax/2).toFixed(2)+'<br><b>Grand total ₹'+(sub+tax).toFixed(2)+'</b></p><p>Draft only - confirm GST rate per item in Tally before final bill.</p></div>'}
 function rateChanged(i,v){let n=parseFloat(v),old=lines[i].previous_rate;lines[i].rate=n;lines[i].store_default=false;if(old!=null&&n!==old)lines[i].store_default=confirm('Price changed. Store this updated price as the default for this customer?\\nYes = update customer default and keep history. No = this bill only.')}
@@ -124,6 +124,16 @@ export default {
           l.previous_rate = row ? row.default_rate : null; l.rate = l.previous_rate;
         }
         return Response.json(lines);
+      }
+      if (url.pathname === "/api/reply" && request.method === "POST") {
+        const data = await request.json();
+        if (!env.WHATSAPP_TOKEN || !env.WHATSAPP_PHONE_ID) return Response.json({ error: "WhatsApp sending not configured yet" }, { status: 503 });
+        const row = await env.DB.prepare("SELECT json_extract(raw_json,'$.from') AS sender FROM inbox WHERE id=?").bind(data.inbox_id).first();
+        if (!row || !row.sender) return Response.json({ error: "Sender not found for this message" }, { status: 404 });
+        const res = await fetch(`https://graph.facebook.com/v21.0/${env.WHATSAPP_PHONE_ID}/messages`, { method: "POST", headers: { "Authorization": `Bearer ${env.WHATSAPP_TOKEN}`, "Content-Type": "application/json" }, body: JSON.stringify({ messaging_product: "whatsapp", to: row.sender, type: "text", text: { body: String(data.text || "").slice(0, 4000) } }) });
+        const out = await res.json().catch(() => ({}));
+        if (!res.ok) return Response.json({ error: "Meta rejected send", detail: out.error?.message || res.status }, { status: 502 });
+        return Response.json({ sent: true, message_id: out.messages?.[0]?.id || null });
       }
       if (url.pathname === "/api/orders" && request.method === "GET") {
         const { results } = await env.DB.prepare("SELECT id,customer_code,status,created_at FROM orders ORDER BY id DESC LIMIT 50").all();
