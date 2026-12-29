@@ -27,7 +27,7 @@
 - [x] Real WhatsApp message verified in inbox
 - [ ] Add Meta payment method (needed to send business-initiated messages)
 - [ ] Complete business verification (higher limits, display name trust)
-- [ ] Generate permanent system-user token and store as secret (needed to send replies)
+- [x] Generate permanent system-user token and store as secret (WHATSAPP_TOKEN in Cloudflare, never-expire, verified)
 
 - [x] GitHub private repo created and code/checklist pushed; progress tracked there
 
@@ -43,7 +43,7 @@
 - [x] Save order with status
 - [x] Print bill draft
 - [x] Merge add-on messages into same order
-- [ ] Attach customer photos to order for human check
+- [x] Attach customer photos to order for human check (caption + media id captured; viewing needs media download step)
 - [ ] Voice-note transcription
 - [ ] Handwritten list image reading
 
