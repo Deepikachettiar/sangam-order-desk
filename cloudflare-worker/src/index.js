@@ -7,7 +7,7 @@ const ALIASES = [
   [/coffe\s*mixing\s*stick|coffee\s*mixing\s*stick/i, "Coffee Mixing Stick", "Confirm pack count"],
   [/nescoffee|nescafe/i, "Nescafe Coffee", "Confirm weight/type"],
   [/twings|twinings/i, "Twinings Lemon Tea (probable)", "Confirm brand and pack count"],
-  [/jk\s*a4|a4\s*copier|a4\s*paper|a4\s*sheet|xerox\s*sheet/i, "Copier Paper A4", "Confirm brand, GSM, packets per box"],
+  [/jk.*a4|a4.*copier|copier.*a4|a4\s*paper|a4\s*sheet|xerox\s*sheet/i, "Copier Paper A4", "Confirm brand, GSM, packets per box"],
   [/a3\s*copier|a3\s*paper/i, "Copier Paper A3", "Confirm brand, GSM, packets per box"],
   [/parle\s*g/i, "Parle-G Biscuits", "Confirm pack size"],
   [/bourbon/i, "Bourbon Biscuits", "Confirm pack size"],
