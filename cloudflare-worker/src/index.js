@@ -189,6 +189,12 @@ export default {
             .bind(message.id || crypto.randomUUID(), message.type || "", body, JSON.stringify(message)).run();
           if (result.meta.changes) received++;
         }
+      for (const entry of payload.entry || []) for (const change of entry.changes || [])
+        for (const st of change.value?.statuses || []) {
+          const err = st.errors?.[0]?.title || st.errors?.[0]?.message || "";
+          await env.DB.prepare("INSERT OR IGNORE INTO inbox (message_id, kind, body, raw_json) VALUES (?, ?, ?, ?)")
+            .bind((st.id || crypto.randomUUID()) + ":" + st.status, "status", `[delivery ${st.status}${err ? " - " + err : ""}]`, JSON.stringify(st)).run();
+        }
       return Response.json({ received });
     }
     return new Response("Method not allowed", { status: 405 });
