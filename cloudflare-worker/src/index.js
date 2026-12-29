@@ -172,7 +172,9 @@ export default {
       let received = 0;
       for (const entry of payload.entry || []) for (const change of entry.changes || [])
         for (const message of [...(change.value?.messages || []), ...(change.value?.message_echoes || [])]) {
-          const body = message.text?.body || `[${message.type || "message"} received - human check]`;
+          const media = message.image || message.audio || message.voice || message.document || message.video || {};
+          const caption = media.caption || "";
+          const body = message.text?.body || (caption ? `[${message.type} with caption] ${caption}` : `[${message.type || "message"} received - human check${media.id ? " - media id stored" : ""}]`);
           const result = await env.DB.prepare("INSERT OR IGNORE INTO inbox (message_id, kind, body, raw_json) VALUES (?, ?, ?, ?)")
             .bind(message.id || crypto.randomUUID(), message.type || "", body, JSON.stringify(message)).run();
           if (result.meta.changes) received++;
