@@ -165,7 +165,7 @@ function App() {
             <button onClick={async () => { const summary = 'Namaste, Sangam Marketing Services received your order:\n' + lines.map(l => '- ' + l.item + (l.subcategory ? ' (' + l.subcategory + ')' : '') + ' x ' + (l.qty ?? '?') + ' ' + l.unit).join('\n') + '\nPlease confirm this is correct.'; if (!confirm('Send this WhatsApp message?\n\n' + summary)) return; const r = await fetch(API + '/api/reply', { method: 'POST', headers: headers(), body: JSON.stringify({ inbox_id: review.inboxId, text: summary }) }); alert(await r.text()) }}>Send confirmation on WhatsApp</button>
           </div>}
         </>}
-        {tab === 'catalogue' && <><h2>Catalogue ({items.length} items)</h2>
+        {tab === 'catalogue' && <><h2>Catalogue ({items.length} items)</h2><div className="card"><b>Chettiar — Our Brand ({items.filter(x=>x.category.includes('Chettiar')).length})</b>{items.filter(x=>x.category.includes('Chettiar')).map((x,i)=><div key={i}>{x.name} · {x.subcategory} · {x.unit}</div>)}</div>
           <input placeholder="Search items" value={search} onChange={e => setSearch(e.target.value)} />
           <div className="card"><b>Add new item</b><br />
             <input id="newItemName" placeholder="Item name" /><input id="newItemCat" placeholder="Category" /><input id="newItemSub" placeholder="Subcategory" /><input id="newItemUnit" placeholder="Unit (nos/pkt/box)" />

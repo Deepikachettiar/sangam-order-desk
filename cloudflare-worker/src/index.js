@@ -410,7 +410,7 @@ export default {
         return jsonCors({updated:true, code:data.code, label:data.label});
       }
       if (url.pathname === "/api/items" && request.method === "GET") {
-        const { results } = await env.DB.prepare("SELECT name,category,subcategory,unit,aliases FROM catalogue_items ORDER BY name").all();
+        const own=[["Chettiar Tissue Roll","Chettiar (Our Brand)","Tissue","nos"],["Chettiar Tissue Napkin","Chettiar (Our Brand)","Tissue","pkt"],["Chettiar C-Fold Tissue","Chettiar (Our Brand)","Tissue","box"],["Chettiar Tape","Chettiar (Our Brand)","Tapes","nos"],["Chettiar Notebook","Chettiar (Our Brand)","Notebooks","nos"],["Chettiar Spring File","Chettiar (Our Brand)","Files","nos"]]; for(const o of own){await env.DB.prepare("INSERT OR IGNORE INTO catalogue_items(name,category,subcategory,unit,aliases) VALUES(?,?,?,?,?)").bind(o[0],o[1],o[2],o[3],o[0].toLowerCase()).run()} const { results } = await env.DB.prepare("SELECT name,category,subcategory,unit,aliases FROM catalogue_items ORDER BY category,name").all();
         return jsonCors(results);
       }
       if (url.pathname === "/api/items" && request.method === "POST") {
