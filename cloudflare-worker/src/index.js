@@ -122,7 +122,7 @@ function saveKey(){localStorage.setItem('sangamKey',key.value);loadInbox();loadO
 async function loadInbox(){let r=await fetch('/api/inbox',{headers:headers()});if(!r.ok){msg.textContent=' Wrong key';return}msg.textContent=' Unlocked';inboxRows=await r.json();renderInbox()}
 function inboxTab(t){currentInboxTab=t;document.getElementById('tab-messages').classList.toggle('active',t==='messages');document.getElementById('tab-status').classList.toggle('active',t==='status');renderInbox()}
 function renderInbox(){let rows=inboxRows.filter(x=>currentInboxTab==='status'?x.kind==='status':x.kind!=='status');
-inbox.innerHTML=rows.map(x=>'<div class=msg>'+(x.kind==='status'?'':'<label><input type=checkbox class=pick value="'+encodeURIComponent(x.body)+'"> add-on</label> ')+'<span onclick="useMsg(this)" data-body="'+encodeURIComponent(x.body)+'" data-id="'+x.id+'" data-code="'+(x.customer_code||'')+'"><b>'+ist(x.created_at)+'</b> <span class=badge>'+x.kind+'</span>'+(x.customer_code?' <b>'+x.customer_code+'</b> · number ending '+x.sender_last4:'')+'<br>'+x.body.replace(/</g,'&lt;')+'</span></div>').join('')||'Nothing here yet'}
+inbox.innerHTML=rows.map(x=>'<div class=msg>'+(x.kind==='status'?'':'<label><input type=checkbox class=pick value="'+encodeURIComponent(x.body)+'"> add-on</label> ')+'<span onclick="useMsg(this)" data-body="'+encodeURIComponent(x.body)+'" data-id="'+x.id+'" data-code="'+(x.customer_code||'')+'"><b>'+ist(x.created_at)+'</b> <span class=badge>'+x.kind+'</span>'+(x.customer_code?' <b>'+x.customer_code+'</b> · number ending '+x.sender_last4:'')+'<br>'+x.body.replace(/</g,'&lt;')+'</span>'+(x.kind==='image'||x.kind==='document'?' <button class=act data-id="'+x.id+'" onclick="viewMedia(this)">View photo</button>':'')+(x.kind==='audio'||x.kind==='voice'?' <button class=act data-id="'+x.id+'" onclick="transcribe(this)">Transcribe voice</button>':'')+'</div>').join('')||'Nothing here yet'}
 function useMsg(el){selectedInboxId=el.dataset.id;if(el.dataset.code)customer.value=el.dataset.code;raw.value=decodeURIComponent(el.dataset.body);show('review');parseOrder()}
 function combineSelected(){let parts=[...document.querySelectorAll('.pick:checked')].map(x=>decodeURIComponent(x.value));if(!parts.length){alert('Tick at least one message');return}raw.value=parts.reverse().join(String.fromCharCode(10));show('review');parseOrder()}
 async function parseOrder(){let r=await fetch('/api/parse',{method:'POST',headers:headers(),body:JSON.stringify({customer:customer.value,text:raw.value})});lines=await r.json();render()}
@@ -137,6 +137,8 @@ async function loadItems(){let r=await fetch('/api/items',{headers:headers()});i
 async function loadOrders(){let r=await fetch('/api/orders',{headers:headers()});if(!r.ok)return;let o=await r.json();let counts={};o.forEach(x=>counts[x.workflow_status||'New']=(counts[x.workflow_status||'New']||0)+1);
 orders.innerHTML='<p><b>'+Object.entries(counts).map(([k,v])=>k+': '+v).join(' · ')+'</b></p>'+o.map(x=>{let lines=[];try{lines=JSON.parse(x.lines_json||'[]')}catch(e){}let total=lines.reduce((s,l)=>s+(parseFloat(l.qty)||0)*(parseFloat(l.rate)||0),0);
 return '<div class=card><b>Order #'+x.id+'</b> · '+x.customer_code+' · '+ist(x.created_at)+(total?' · Rs '+total.toFixed(2):'')+'<br>'+lines.map(l=>l.item+' x '+(l.qty??'?')+' '+l.unit).join(', ')+'<br><label>Status <select data-id="'+x.id+'" data-field="workflow_status" onchange="setStatus(this)">'+['New','Needs confirmation','Confirmed','Packing','Billed','Delivered','Cancelled'].map(s=>'<option '+(s===(x.workflow_status||'New')?'selected':'')+'>'+s+'</option>').join('')+'</select></label> <label>Payment <select data-id="'+x.id+'" data-field="payment_status" onchange="setStatus(this)">'+['Unpaid','Part paid','Paid'].map(s=>'<option '+(s===(x.payment_status||'Unpaid')?'selected':'')+'>'+s+'</option>').join('')+'</select></label></div>'}).join('')||'No saved orders yet'}
+async function viewMedia(el){let r=await fetch('/api/media/'+el.dataset.id,{headers:headers()});if(!r.ok){alert(await r.text());return}let b=await r.blob();window.open(URL.createObjectURL(b),'_blank')}
+async function transcribe(el){el.textContent='Transcribing...';let r=await fetch('/api/transcribe',{method:'POST',headers:headers(),body:JSON.stringify({inbox_id:el.dataset.id})});let d=await r.json().catch(()=>({}));if(!r.ok){alert(d.error||'failed');el.textContent='Transcribe voice';return}raw.value=d.text;show('review');parseOrder()}
 async function setStatus(el){let body={};body[el.dataset.field]=el.value;await fetch('/api/orders/'+el.dataset.id,{method:'PATCH',headers:headers(),body:JSON.stringify(body)});loadOrders()}
 if(key.value){loadInbox();loadOrders();loadItems()}
 </script></body></html>`;
@@ -226,6 +228,27 @@ export default {
         if (data.payment_status && !pay.includes(data.payment_status)) return Response.json({error:"bad payment status"},{status:400});
         await env.DB.prepare("UPDATE orders SET workflow_status=COALESCE(?,workflow_status), payment_status=COALESCE(?,payment_status), updated_at=CURRENT_TIMESTAMP WHERE id=?").bind(data.workflow_status||null,data.payment_status||null,id).run();
         return Response.json({updated:true,id});
+      }
+      if ((url.pathname.startsWith("/api/media/") || url.pathname === "/api/transcribe") && request.method !== "OPTIONS") {
+        if (!env.WHATSAPP_TOKEN) return Response.json({error:"token missing"},{status:503});
+        let inboxId = url.pathname.startsWith("/api/media/") ? url.pathname.split("/").pop() : (await request.json()).inbox_id;
+        const row = await env.DB.prepare("SELECT raw_json,kind FROM inbox WHERE id=?").bind(inboxId).first();
+        if (!row) return Response.json({error:"message not found"},{status:404});
+        const msg = JSON.parse(row.raw_json || "{}");
+        const media = msg.image || msg.audio || msg.voice || msg.document || msg.video || {};
+        if (!media.id) return Response.json({error:"no media in this message"},{status:404});
+        const metaRes = await fetch(`https://graph.facebook.com/v21.0/${media.id}`, {headers:{Authorization:`Bearer ${env.WHATSAPP_TOKEN}`}});
+        const meta = await metaRes.json().catch(()=>({}));
+        if (!metaRes.ok || !meta.url) return Response.json({error:"Meta media lookup failed",detail:meta.error?.message||metaRes.status},{status:502});
+        const fileRes = await fetch(meta.url, {headers:{Authorization:`Bearer ${env.WHATSAPP_TOKEN}`}});
+        if (!fileRes.ok) return Response.json({error:"media download failed"},{status:502});
+        if (url.pathname === "/api/transcribe") {
+          if (!env.AI) return Response.json({error:"AI transcription not enabled yet"},{status:503});
+          const buf = await fileRes.arrayBuffer();
+          const out = await env.AI.run("@cf/openai/whisper", {audio:[...new Uint8Array(buf)]});
+          return Response.json({text: out.text || ""});
+        }
+        return new Response(fileRes.body, {headers:{"Content-Type": meta.mime_type || fileRes.headers.get("content-type") || "application/octet-stream"}});
       }
       if (url.pathname === "/api/items" && request.method === "GET") {
         const { results } = await env.DB.prepare("SELECT name,category,subcategory,unit,aliases FROM catalogue_items ORDER BY name").all();
