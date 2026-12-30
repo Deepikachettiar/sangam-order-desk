@@ -23,7 +23,7 @@ function App() {
 
   const headers = () => ({ 'Content-Type': 'application/json', 'x-dashboard-key': key })
   const labels = {}
-  inbox.forEach(x => { if (x.customer_code && x.customer_label) labels[x.customer_code] = x.customer_label.replace(/company name\s*:\s*/i,'').replace(/branch\s*:\s*/i,'') + (x.customer_branch ? ' — ' + x.customer_branch : '') })
+  inbox.forEach(x => { if (x.customer_code && x.customer_label) labels[x.customer_code] = x.customer_label.replace(/company name\s*:\s*/i,'').split(/\s*[-—]\s*branch\s*:\s*/i)[0].trim() + (x.customer_branch ? ' — ' + x.customer_branch.replace(/branch\s*:\s*/i,'') : '') })
   const processedMax = {}
   orders.forEach(o => { processedMax[o.customer_code] = Math.max(processedMax[o.customer_code] || 0, o.last_inbox_id || 0) })
   const openOrder = code => orders.find(o => o.customer_code === code && !['Billed','Delivered','Cancelled'].includes(o.workflow_status || 'New'))
