@@ -123,7 +123,7 @@ function App() {
               {!labels[code] && <div className="clarify"><b>New customer — clarify first</b>
                 <input id={'co-' + code} placeholder="Company name" /><input id={'br-' + code} placeholder="Branch" />
                 <button onClick={() => saveCompany(code)}>Save company</button></div>}
-              <p>{rows.slice(0, 4).map(x => x.body.split('\n').filter(l => !/^(company name|branch|name)\s*:/i.test(l.trim())).join('\n')).join('\n').split('\n').filter((l,i,a) => a.indexOf(l) === i).join('\n')}</p>
+              <p>{rows.slice(0, 4).map(x => x.body.split('\n').filter(l => !/^(company name|branch|name)\s*:/i.test(l.trim())).join('\n')).join('\n').split('\n').filter((l,i,a) => { const n = s => s.toLowerCase().replace(/s\b/g,'').replace(/\s+/g,' ').trim(); return a.findIndex(x => n(x) === n(l)) === i }).join('\n')}</p>
               <p className="meta">{new Date(rows[0].created_at + 'Z').toLocaleString('en-IN', { timeZone: 'Asia/Kolkata' })}</p>
               {rows.filter(x => x.kind === 'image' || x.kind === 'document').map(x =>
                 <button key={x.id} onClick={async () => { const r = await fetch(API + '/api/media/' + x.id, { headers: headers() }); window.open(URL.createObjectURL(await r.blob()), '_blank') }}>View photo</button>)}
