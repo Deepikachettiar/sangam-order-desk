@@ -25,8 +25,8 @@
 - [x] Messages/history/smb\_message\_echoes fields subscribed
 - [x] Meta test webhook verified in inbox
 - [x] Real WhatsApp message verified in inbox
-- [ ] Add Meta payment method (needed to send business-initiated messages)
-- [ ] Complete business verification (higher limits, display name trust)
+- [x] Add Meta payment — ₹100 UPI funds added 2026-12-30
+- [x] Business verification submitted — In review 2026-12-30 (Meta: ~2 working days)
 - [x] Generate permanent system-user token and store as secret (WHATSAPP_TOKEN in Cloudflare, never-expire, verified)
 
 - [x] GitHub private repo created and code/checklist pushed; progress tracked there
