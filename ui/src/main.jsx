@@ -1,0 +1,152 @@
+import React, { useEffect, useRef, useState } from 'react'
+import { createRoot } from 'react-dom/client'
+import './style.css'
+
+const API = 'https://sangam-order-desk.deepika28226.workers.dev'
+const STATUSES = ['New','Needs confirmation','Confirmed','Packing','Billed','Delivered','Cancelled']
+
+function App() {
+  const [key, setKey] = useState(localStorage.getItem('sangamKey') || '')
+  const [loggedIn, setLoggedIn] = useState(false)
+  const [tab, setTab] = useState('queue')
+  const [inbox, setInbox] = useState([])
+  const [orders, setOrders] = useState([])
+  const [filter, setFilter] = useState('All')
+  const [review, setReview] = useState(null)
+  const [lines, setLines] = useState([])
+  const [toast, setToast] = useState('')
+  const lastSeen = useRef(parseInt(localStorage.getItem('sangamLastSeen') || '0'))
+
+  const headers = () => ({ 'Content-Type': 'application/json', 'x-dashboard-key': key })
+  const labels = {}
+  inbox.forEach(x => { if (x.customer_code && x.customer_label) labels[x.customer_code] = x.customer_label + (x.customer_branch ? ' — ' + x.customer_branch : '') })
+  const processedMax = {}
+  orders.forEach(o => { processedMax[o.customer_code] = Math.max(processedMax[o.customer_code] || 0, o.last_inbox_id || 0) })
+  const openOrder = code => orders.find(o => o.customer_code === code && !['Billed','Delivered','Cancelled'].includes(o.workflow_status || 'New'))
+
+  async function loadAll() {
+    const [a, b] = await Promise.all([
+      fetch(API + '/api/inbox', { headers: headers() }),
+      fetch(API + '/api/orders', { headers: headers() })
+    ])
+    if (!a.ok) { setToast('Wrong password'); return false }
+    const rows = await a.json(); setInbox(rows); setOrders(await b.json()); setLoggedIn(true)
+    const fresh = rows.filter(x => x.kind !== 'status' && x.id > lastSeen.current)
+    if (fresh.length && loggedIn) {
+      setToast('New order from ' + (labels[fresh[0].customer_code] || fresh[0].customer_code))
+      if ('Notification' in window && Notification.permission === 'granted')
+        new Notification('New Sangam order', { body: 'Message from ' + (labels[fresh[0].customer_code] || fresh[0].customer_code) })
+    }
+    return true
+  }
+  useEffect(() => { if (key) loadAll() }, [])
+  useEffect(() => { if (!loggedIn) return; const t = setInterval(loadAll, 15000); return () => clearInterval(t) }, [loggedIn, key])
+
+  async function login(e) {
+    e.preventDefault(); localStorage.setItem('sangamKey', key)
+    if (await loadAll()) {
+      if ('Notification' in window && Notification.permission === 'default') Notification.requestPermission()
+    }
+  }
+  function logout() { localStorage.removeItem('sangamKey'); location.reload() }
+
+  async function openCustomer(code, rows) {
+    await loadAll()
+    const fresh = rows.filter(x => x.kind === 'text' && x.id > (processedMax[code] || 0))
+    const use = fresh.length ? fresh : rows.filter(x => x.kind === 'text').slice(0, 1)
+    const text = use.map(x => x.body).reverse().join('\n')
+    const r = await fetch(API + '/api/parse', { method: 'POST', headers: headers(), body: JSON.stringify({ customer: code, text }) })
+    setLines(await r.json()); setReview({ code, text, inboxId: use[0]?.id, open: openOrder(code) }); setTab('review')
+    lastSeen.current = Math.max(0, ...inbox.map(x => x.id)); localStorage.setItem('sangamLastSeen', String(lastSeen.current))
+  }
+  async function saveOrder() {
+    const r = await fetch(API + '/api/orders', { method: 'POST', headers: headers(), body: JSON.stringify({ customer: review.code, text: review.text, lines, inbox_id: review.inboxId }) })
+    alert(await r.text()); loadAll(); setTab('orders')
+  }
+  async function setStatus(id, field, value) {
+    await fetch(API + '/api/orders/' + id, { method: 'PATCH', headers: headers(), body: JSON.stringify({ [field]: value }) }); loadAll()
+  }
+  async function saveCompany(code) {
+    const name = document.getElementById('co-' + code).value.trim()
+    const branch = document.getElementById('br-' + code).value.trim()
+    if (!name) return alert('Enter company name')
+    await fetch(API + '/api/customers', { method: 'PATCH', headers: headers(), body: JSON.stringify({ code, label: name, branch }) }); loadAll()
+  }
+  async function addUnmatched(text) {
+    const name = prompt('Add to catalogue as:', text); if (!name) return
+    const category = prompt('Category:', 'Office Stationery') || ''
+    const unit = prompt('Unit (nos/pkt/box/case/kg):', 'nos') || 'nos'
+    const r = await fetch(API + '/api/items', { method: 'POST', headers: headers(), body: JSON.stringify({ name, category, subcategory: '', unit, aliases: text }) })
+    alert(r.ok ? 'Added to catalogue: ' + name : 'Could not add')
+  }
+
+  if (!loggedIn) return (
+    <div className="login"><form onSubmit={login}>
+      <h1>Sangam Order Desk</h1><p>Login to see customer orders</p>
+      <input type="password" placeholder="Password" value={key} onChange={e => setKey(e.target.value)} />
+      <button>Login</button>{toast && <p className="err">{toast}</p>}
+    </form></div>
+  )
+
+  const byCustomer = {}
+  inbox.filter(x => x.kind !== 'status').forEach(x => { (byCustomer[x.customer_code] ||= []).push(x) })
+  const newCount = inbox.filter(x => x.kind !== 'status' && x.id > lastSeen.current).length
+  const filtered = orders.filter(o => filter === 'All' ? true : ['Unpaid','Paid'].includes(filter) ? (o.payment_status || 'Unpaid') === filter : (o.workflow_status || 'New') === filter)
+
+  return (
+    <div className="layout">
+      <aside>
+        <h1>Sangam Order Desk</h1><p>WhatsApp orders, made simple</p>
+        {[['queue','New Orders'],['orders','All Orders'],['review','Order Review'],['status','Delivery Status']].map(([id, label]) =>
+          <button key={id} className={tab === id ? 'active' : ''} onClick={() => setTab(id)}>{label}{id === 'queue' && newCount > 0 && <span className="badge">{newCount}</span>}</button>)}
+        <button onClick={logout} className="logout">Logout</button>
+      </aside>
+      <main>
+        {tab === 'queue' && <><h2>New Orders</h2>
+          {Object.entries(byCustomer).map(([code, rows]) => (
+            <div className="card" key={code}>
+              <b>{labels[code] || code}</b> <span className="meta">{code} · ending {rows[0].sender_last4}</span>
+              {openOrder(code) && <span className="pill">Open order #{openOrder(code).id} · {openOrder(code).workflow_status}</span>}
+              {!labels[code] && <div className="clarify"><b>New customer — clarify first</b>
+                <input id={'co-' + code} placeholder="Company name" /><input id={'br-' + code} placeholder="Branch" />
+                <button onClick={() => saveCompany(code)}>Save company</button></div>}
+              <p>{rows.slice(0, 4).map(x => x.body).join('\n')}</p>
+              <button onClick={() => openCustomer(code, rows)}>Open order</button>
+            </div>))}
+        </>}
+        {tab === 'orders' && <><h2>All Orders</h2>
+          <div className="tabs">{['All', ...STATUSES, 'Unpaid', 'Paid'].map(f =>
+            <button key={f} className={filter === f ? 'active' : ''} onClick={() => setFilter(f)}>{f}</button>)}</div>
+          {filtered.map(o => { const ls = JSON.parse(o.lines_json || '[]'); return (
+            <div className="card" key={o.id} onClick={() => { setLines(ls); setReview({ code: o.customer_code, text: o.raw_text || '', inboxId: o.last_inbox_id }); setTab('review') }}>
+              <b>Order #{o.id}</b> · {labels[o.customer_code] || o.customer_code} <span className="pill">{o.workflow_status || 'New'}</span><span className="pill">{o.payment_status || 'Unpaid'}</span>
+              <p>{ls.map(l => `${l.item} x ${l.qty ?? '?'} ${l.unit}`).join(', ')}</p>
+              <select value={o.workflow_status || 'New'} onClick={e => e.stopPropagation()} onChange={e => setStatus(o.id, 'workflow_status', e.target.value)}>
+                {STATUSES.map(s => <option key={s}>{s}</option>)}</select>
+              <select value={o.payment_status || 'Unpaid'} onClick={e => e.stopPropagation()} onChange={e => setStatus(o.id, 'payment_status', e.target.value)}>
+                {['Unpaid','Part paid','Paid'].map(s => <option key={s}>{s}</option>)}</select>
+            </div>) })}
+        </>}
+        {tab === 'review' && <><h2>Order Review</h2>
+          {!review ? <p>Open a customer from New Orders.</p> : <div className="card">
+            <b>{labels[review.code] || review.code}</b>
+            <p className="meta">{review.open ? `Open order #${review.open.id} (${review.open.workflow_status}) — new items will be added to it.` : 'No open order — this will be a new order.'}</p>
+            <table><thead><tr><th>Item</th><th>Qty</th><th>Unit</th><th>Previous rate</th><th>Billing rate</th><th>Status</th></tr></thead>
+            <tbody>{lines.map((l, i) => <tr key={i} className={l.status.includes('Needs') ? 'warn' : ''}>
+              <td><b>{l.item}</b><br /><span className="meta">{l.customer_text}</span>
+                {l.item === 'Unmatched item' && <button onClick={() => addUnmatched(l.customer_text)}>Add to catalogue</button>}</td>
+              <td><input value={l.qty ?? ''} onChange={e => { const n = [...lines]; n[i].qty = parseFloat(e.target.value); setLines(n) }} /></td>
+              <td>{l.unit}</td><td>{l.previous_rate ?? '—'}</td>
+              <td><input value={l.rate ?? ''} onChange={e => { const n = [...lines]; n[i].rate = parseFloat(e.target.value); setLines(n) }} /></td>
+              <td>{l.status}<br /><span className="meta">{l.question}</span></td></tr>)}</tbody></table>
+            <button onClick={saveOrder}>Save order</button>
+          </div>}
+        </>}
+        {tab === 'status' && <><h2>Delivery Status</h2>
+          {inbox.filter(x => x.kind === 'status').map(x => <p key={x.id}>{x.body}</p>)}</>}
+      </main>
+      {toast && <div className="toast">{toast}</div>}
+    </div>
+  )
+}
+createRoot(document.getElementById('root')).render(<App />)
