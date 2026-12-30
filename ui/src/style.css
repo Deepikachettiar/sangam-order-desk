@@ -10,4 +10,4 @@ input,select{padding:9px;border:1px solid #b9c9dc;border-radius:8px;margin:4px}t
 .login{display:flex;align-items:center;justify-content:center;min-height:100vh}.login form{background:#fff;padding:36px;border-radius:16px;width:360px;text-align:center;box-shadow:0 8px 30px rgba(18,38,63,.15)}
 .login input,.login button{width:100%;margin:8px 0}.err{color:#c0392b}.toast{position:fixed;right:20px;bottom:20px;background:#12263f;color:#fff;padding:14px 18px;border-radius:12px}
 
-.card{overflow-x:auto}table{min-width:760px}
+.card{overflow-x:auto}table{min-width:0;font-size:14px}td input{width:90px}
