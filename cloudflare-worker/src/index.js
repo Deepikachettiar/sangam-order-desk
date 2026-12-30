@@ -81,6 +81,50 @@ function parseOrder(text) {
   return lines;
 }
 
+
+async function sendWhatsApp(env, to, text) {
+  if (!env.WHATSAPP_TOKEN || !env.WHATSAPP_PHONE_ID || !to) return false;
+  const res = await fetch(`https://graph.facebook.com/v21.0/${env.WHATSAPP_PHONE_ID}/messages`, { method: "POST", headers: { "Authorization": `Bearer ${env.WHATSAPP_TOKEN}`, "Content-Type": "application/json" }, body: JSON.stringify({ messaging_product: "whatsapp", to, type: "text", text: { body: text.slice(0, 4000) } }) });
+  return res.ok;
+}
+async function autoReply(env, message, body) {
+  try {
+    const sender = message.from; if (!sender || message.type !== "text") return;
+    for (const col of ["label TEXT","branch TEXT","person TEXT","asked_company INTEGER DEFAULT 0"]) { try { await env.DB.prepare(`ALTER TABLE sender_codes ADD COLUMN ${col}`).run(); } catch(e) {} }
+    let cust = await env.DB.prepare("SELECT * FROM sender_codes WHERE sender=?").bind(sender).first();
+    if (!cust) {
+      const count = await env.DB.prepare("SELECT COUNT(*) AS n FROM sender_codes").first();
+      const code = "CUST-" + String((count?.n || 0) + 1).padStart(3, "0");
+      await env.DB.prepare("INSERT OR IGNORE INTO sender_codes(sender,code) VALUES(?,?)").bind(sender, code).run();
+      cust = await env.DB.prepare("SELECT * FROM sender_codes WHERE sender=?").bind(sender).first();
+    }
+    if (!cust.label) {
+      if (!cust.asked_company) {
+        await sendWhatsApp(env, sender, "Namaste, welcome to Sangam Marketing Services. Before we process your order, please share: 1) Your company name 2) Branch 3) Name of the person ordering. We will remember this number for your company.");
+        await env.DB.prepare("UPDATE sender_codes SET asked_company=1 WHERE sender=?").bind(sender).run();
+      } else {
+        // try to capture company from reply: first line = company, second = branch/person
+        const parts = body.split(/[\n,;]+/).map(s=>s.trim()).filter(Boolean);
+        if (parts.length && !/\d+\s*(kg|pkt|box|case|nos|ream)/i.test(body)) {
+          await env.DB.prepare("UPDATE sender_codes SET label=?, branch=?, person=? WHERE sender=?").bind(parts[0].slice(0,120), (parts[1]||"").slice(0,80), (parts[2]||"").slice(0,80), sender).run();
+          await sendWhatsApp(env, sender, `Thank you. We have saved this number for ${parts[0]}${parts[1] ? " - " + parts[1] : ""}. Please send your order and we will confirm it here.`);
+          return;
+        }
+      }
+      return;
+    }
+    const lines = parseOrder(body);
+    if (!lines.length) return;
+    const matched = lines.filter(l => l.item !== "Unmatched item");
+    const unmatched = lines.filter(l => l.item === "Unmatched item");
+    let text = `Namaste ${cust.label}${cust.branch ? " - " + cust.branch : ""}, Sangam Marketing Services received your order:`;
+    for (const l of matched) text += `\n- ${l.item} x ${l.qty ?? "?"} ${l.unit}`;
+    if (unmatched.length) text += `\n\nWe could not match: ${unmatched.map(l=>l.customer_text).join(", ")}. We will check this item and reply again shortly.`;
+    text += "\n\nIs this correct? Please reply YES or tell us any correction.";
+    await sendWhatsApp(env, sender, text);
+  } catch(e) {}
+}
+
 async function ensureTables(env) {
   await env.DB.batch([
     env.DB.prepare("CREATE TABLE IF NOT EXISTS inbox (id INTEGER PRIMARY KEY AUTOINCREMENT, message_id TEXT UNIQUE, kind TEXT, body TEXT, raw_json TEXT, created_at TEXT DEFAULT CURRENT_TIMESTAMP)"),
@@ -147,12 +191,13 @@ key.value=localStorage.getItem('sangamKey')||'';
 function headers(){return{'Content-Type':'application/json','x-dashboard-key':key.value}}
 function show(n){document.querySelectorAll('section').forEach(s=>s.classList.remove('active'));document.getElementById('sec-'+n).classList.add('active');document.querySelectorAll('aside button').forEach(b=>b.classList.remove('active'));document.getElementById('nav-'+n).classList.add('active')}
 function ist(t){return new Date(t.replace(' ','T')+'Z').toLocaleString('en-IN',{timeZone:'Asia/Kolkata',day:'2-digit',month:'short',hour:'2-digit',minute:'2-digit'})+' IST'}
-function saveKey(){localStorage.setItem('sangamKey',key.value);loadInbox().then(ok=>{if(ok){document.getElementById('loginCard').style.display='none';document.getElementById('appBar').style.display='block';loadOrders();loadItems();setInterval(loadInbox,15000)}})}
+function saveKey(){localStorage.setItem('sangamKey',key.value);loadInbox().then(ok=>{if(ok){document.getElementById('loginCard').style.display='none';document.getElementById('appBar').style.display='block';loadOrders();loadItems();setInterval(loadInbox,15000);if('Notification' in window&&Notification.permission==='default'&&!localStorage.getItem('sangamNotifAsked')){localStorage.setItem('sangamNotifAsked','1');Notification.requestPermission()}}})}
 function logout(){localStorage.removeItem('sangamKey');location.reload()}
 async function enableNotifications(){if(!('Notification' in window)){alert('This browser does not support notifications');return}let p=await Notification.requestPermission();alert(p==='granted'?'Desktop notifications ON. New orders will pop up.':'Notifications not allowed. Please allow them in browser settings.')}
 async function loadInbox(){let r=await fetch('/api/inbox',{headers:headers()});if(!r.ok){msg.textContent='Wrong password';return false}inboxRows=await r.json();inboxRows.forEach(x=>{if(x.customer_code&&x.customer_label)customerLabels[x.customer_code]=x.customer_label+(x.customer_branch?' — '+x.customer_branch:'')});renderQueue();renderStatus();checkNew();return true}
 function checkNew(){let fresh=inboxRows.filter(x=>x.kind!=='status'&&x.id>lastSeenId);let b=document.getElementById('newBadge');if(fresh.length){b.style.display='inline';b.textContent=fresh.length;let t=document.getElementById('toast');t.style.display='block';t.textContent='New order message from '+(fresh[0].customer_code||'customer')+' (number ending '+(fresh[0].sender_last4||'')+')';setTimeout(()=>t.style.display='none',8000);if('Notification' in window&&Notification.permission==='granted')new Notification('New Sangam order',{body:'Message from '+(fresh[0].customer_code||'customer')+' - open Order Desk to review'})}else b.style.display='none'}
 function markSeen(){let max=Math.max(0,...inboxRows.map(x=>x.id));lastSeenId=max;localStorage.setItem('sangamLastSeen',String(max));document.getElementById('newBadge').style.display='none'}
+async function addUnmatched(el){let name=prompt('Add to catalogue as item name:',el.dataset.text);if(!name)return;let cat=prompt('Category:','Office Stationery')||'';let unit=prompt('Unit (nos/pkt/box/case/kg):','nos')||'nos';let r=await fetch('/api/items',{method:'POST',headers:headers(),body:JSON.stringify({name,category:cat,subcategory:'',unit,aliases:el.dataset.text})});alert(r.ok?'Added to catalogue: '+name:'Could not add')}
 function renderQueue(){let by={};inboxRows.filter(x=>x.kind!=='status').forEach(x=>{let c=x.customer_code||'Unknown';(by[c]=by[c]||[]).push(x)});
 queue.innerHTML=Object.entries(by).map(([code,rows])=>{let latest=rows[0];let open=openOrders[code];
 return '<div class="card order '+(latest.id>lastSeenId?'new':'')+'"><b>'+(customerLabels[code]||code)+'</b> <span class=meta>'+code+'</span> <button class="act ghost" data-code="'+code+'" onclick="editLabel(this)">Set company name</button> <span class=meta>number ending '+(latest.sender_last4||'')+' · '+ist(latest.created_at)+'</span>'+(latest.id>lastSeenId?' <span class=badge>NEW</span>':'')+(open?' <span class=pill>Open order #'+open.id+' · '+open.workflow_status+'</span>':'')+'<p>'+rows.slice(0,4).map(x=>x.body.replace(/</g,'&lt;')).join('<br>')+'</p><button class=act data-code="'+code+'" onclick="openCustomer(this)">Open order</button>'+rows.filter(x=>x.kind==='image'||x.kind==='document').map(x=>'<button class="act ghost" data-id="'+x.id+'" onclick="viewMedia(this)">View photo</button>').join('')+rows.filter(x=>x.kind==='audio'||x.kind==='voice').map(x=>'<button class="act ghost" data-id="'+x.id+'" onclick="transcribe(this)">Transcribe voice</button>').join('')+'</div>'}).join('')||'No customer messages yet'}
@@ -160,7 +205,7 @@ async function editLabel(el){let code=el.dataset.code;let name=prompt('Company n
 async function saveCompany(el){let code=el.dataset.code;let name=document.getElementById('co-'+code).value.trim();let branch=document.getElementById('br-'+code).value.trim();if(!name){alert('Enter company name');return}await saveCompanyData(code,name,branch)}
 async function saveCompanyData(code,name,branch){let r=await fetch('/api/customers',{method:'PATCH',headers:headers(),body:JSON.stringify({code,label:name,branch})});if(!r.ok){alert('Could not save');return}customerLabels[code]=name+(branch?' — '+branch:'');renderQueue();loadOrders();alert('Saved. This number is now remembered as '+customerLabels[code])}
 async function askCompany(el){let text='Namaste, thank you for your order to Sangam Marketing Services. Please confirm your company name and branch so we can process it correctly.';if(!confirm('Send this WhatsApp message? '+text))return;let r=await fetch('/api/reply',{method:'POST',headers:headers(),body:JSON.stringify({inbox_id:el.dataset.id,text})});alert(await r.text())}
-function openCustomer(el){let code=el.dataset.code;let rows=inboxRows.filter(x=>x.customer_code===code&&x.kind!=='status');customer.value=code;selectedInboxId=rows[0]?.id;document.getElementById('openOrderNote').dataset.label=customerLabels[code]||code;
+async function openCustomer(el){await loadOrders();let code=el.dataset.code;let rows=inboxRows.filter(x=>x.customer_code===code&&x.kind!=='status');customer.value=code;selectedInboxId=rows[0]?.id;document.getElementById('openOrderNote').dataset.label=customerLabels[code]||code;
 let open=openOrders[code];let note=document.getElementById('openOrderNote');
 if(open&&!['Billed','Delivered','Cancelled'].includes(open.workflow_status))note.textContent='This customer has open order #'+open.id+' ('+open.workflow_status+'). New items will be added to it when you save.';
 else note.textContent='No open order for this customer. This will be a new order.';
@@ -355,7 +400,7 @@ export default {
           const body = message.text?.body || (caption ? `[${message.type} with caption] ${caption}` : `[${message.type || "message"} received - human check${media.id ? " - media id stored" : ""}]`);
           const result = await env.DB.prepare("INSERT OR IGNORE INTO inbox (message_id, kind, body, raw_json) VALUES (?, ?, ?, ?)")
             .bind(message.id || crypto.randomUUID(), message.type || "", body, JSON.stringify(message)).run();
-          if (result.meta.changes) received++;
+          if (result.meta.changes) { received++; await autoReply(env, message, body); }
         }
       for (const entry of payload.entry || []) for (const change of entry.changes || [])
         for (const st of change.value?.statuses || []) {
