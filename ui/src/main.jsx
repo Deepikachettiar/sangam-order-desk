@@ -148,7 +148,7 @@ function App() {
         </>}
         {tab === 'review' && <><h2>Order Review</h2>
           {!review ? <p>Open a customer from New Orders.</p> : <div className="card">
-            <b>Company: {(labels[review.code] || review.code).split(' — ')[0]}</b>{(labels[review.code]||'').includes(' — ') && <span> · Branch: {(labels[review.code]).split(' — ')[1]}</span>}<span className="meta"> · {review.code}</span>
+            <b>Company: {(labels[review.code] || review.code).split(' — ')[0]}</b> <button onClick={async()=>{const co=prompt('Company name (exact Tally ledger name):',(labels[review.code]||'').split(' — ')[0]);if(!co)return;const br=prompt('Branch:',(labels[review.code]||'').split(' — ')[1]||'');await fetch(API+'/api/customers',{method:'PATCH',headers:headers(),body:JSON.stringify({code:review.code,label:co,branch:br||''})});loadAll()}}>Edit company / Tally name</button>{(labels[review.code]||'').includes(' — ') && <span> · Branch: {(labels[review.code]).split(' — ')[1]}</span>}<span className="meta"> · {review.code}</span>
             <p className="meta">{review.open ? `Open order #${review.open.id} (${review.open.workflow_status}) — new items will be added to it.` : 'No open order — this will be a new order.'}</p>
             <table><thead><tr><th>Item</th><th>Subcategory</th><th>Qty</th><th>Unit</th><th>Previous rate</th><th>Billing rate</th><th></th><th>Status</th></tr></thead>
             <tbody>{lines.map((l, i) => <tr key={i} className={l.status.includes('Needs') ? 'warn' : ''}>
