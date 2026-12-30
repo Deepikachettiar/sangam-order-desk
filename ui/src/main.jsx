@@ -17,11 +17,13 @@ function App() {
   const [toast, setToast] = useState('')
   const [items, setItems] = useState([])
   const [search, setSearch] = useState('')
+  const [dateFilter, setDateFilter] = useState('All')
+  const [customDate, setCustomDate] = useState('')
   const lastSeen = useRef(parseInt(localStorage.getItem('sangamLastSeen') || '0'))
 
   const headers = () => ({ 'Content-Type': 'application/json', 'x-dashboard-key': key })
   const labels = {}
-  inbox.forEach(x => { if (x.customer_code && x.customer_label) labels[x.customer_code] = x.customer_label.replace(/^company name\s*:\s*/i,'').replace(/^branch\s*:\s*/i,'') + (x.customer_branch ? ' — ' + x.customer_branch : '') })
+  inbox.forEach(x => { if (x.customer_code && x.customer_label) labels[x.customer_code] = x.customer_label.replace(/company name\s*:\s*/i,'').replace(/branch\s*:\s*/i,'') + (x.customer_branch ? ' — ' + x.customer_branch : '') })
   const processedMax = {}
   orders.forEach(o => { processedMax[o.customer_code] = Math.max(processedMax[o.customer_code] || 0, o.last_inbox_id || 0) })
   const openOrder = code => orders.find(o => o.customer_code === code && !['Billed','Delivered','Cancelled'].includes(o.workflow_status || 'New'))
@@ -91,9 +93,16 @@ function App() {
   )
 
   const byCustomer = {}
-  inbox.filter(x => x.kind !== 'status').forEach(x => { (byCustomer[x.customer_code] ||= []).push(x) })
+  inbox.filter(x => x.kind !== 'status' && x.id > (processedMax[x.customer_code] || 0)).forEach(x => { (byCustomer[x.customer_code] ||= []).push(x) })
   const newCount = inbox.filter(x => x.kind !== 'status' && x.id > lastSeen.current).length
-  const filtered = orders.filter(o => filter === 'All' ? true : ['Unpaid','Paid'].includes(filter) ? (o.payment_status || 'Unpaid') === filter : (o.workflow_status || 'New') === filter)
+  const inDate = o => { const d = new Date(o.created_at + 'Z'); const now = new Date(); const day = x => x.toDateString();
+    if (dateFilter === 'Today') return day(d) === day(now);
+    if (dateFilter === 'Yesterday') return day(d) === day(new Date(now - 864e5));
+    if (dateFilter === 'Last week') return now - d < 7 * 864e5;
+    if (dateFilter === 'Last month') return now - d < 30 * 864e5;
+    if (dateFilter === 'Custom') return customDate && d.toISOString().slice(0,10) === customDate;
+    return true }
+  const filtered = orders.filter(o => inDate(o) && (filter === 'All' ? true : ['Unpaid','Paid'].includes(filter) ? (o.payment_status || 'Unpaid') === filter : (o.workflow_status || 'New') === filter))
 
   return (
     <div className="layout">
@@ -112,7 +121,7 @@ function App() {
               {!labels[code] && <div className="clarify"><b>New customer — clarify first</b>
                 <input id={'co-' + code} placeholder="Company name" /><input id={'br-' + code} placeholder="Branch" />
                 <button onClick={() => saveCompany(code)}>Save company</button></div>}
-              <p>{rows.slice(0, 4).map(x => x.body).join('\n')}</p>
+              <p>{rows.slice(0, 4).map(x => x.body.split('\n').filter(l => !/^(company name|branch|name)\s*:/i.test(l.trim())).join('\n')).join('\n')}</p>
               <p className="meta">{new Date(rows[0].created_at + 'Z').toLocaleString('en-IN', { timeZone: 'Asia/Kolkata' })}</p>
               {rows.filter(x => x.kind === 'image' || x.kind === 'document').map(x =>
                 <button key={x.id} onClick={async () => { const r = await fetch(API + '/api/media/' + x.id, { headers: headers() }); window.open(URL.createObjectURL(await r.blob()), '_blank') }}>View photo</button>)}
@@ -122,6 +131,9 @@ function App() {
             </div>))}
         </>}
         {tab === 'orders' && <><h2>All Orders</h2>
+          <div className="tabs">{['All','Today','Yesterday','Last week','Last month','Custom'].map(f =>
+            <button key={f} className={dateFilter === f ? 'active' : ''} onClick={() => setDateFilter(f)}>{f}</button>)}
+            {dateFilter === 'Custom' && <input type="date" value={customDate} onChange={e => setCustomDate(e.target.value)} />}</div>
           <div className="tabs">{['All', ...STATUSES, 'Unpaid', 'Paid'].map(f =>
             <button key={f} className={filter === f ? 'active' : ''} onClick={() => setFilter(f)}>{f}</button>)}</div>
           {filtered.length === 0 && <p>No orders in this tab.</p>}{filtered.map(o => { const ls = JSON.parse(o.lines_json || '[]'); return (
@@ -155,10 +167,13 @@ function App() {
         </>}
         {tab === 'catalogue' && <><h2>Catalogue ({items.length} items)</h2>
           <input placeholder="Search items" value={search} onChange={e => setSearch(e.target.value)} />
+          <div className="card"><b>Add new item</b><br />
+            <input id="newItemName" placeholder="Item name" /><input id="newItemCat" placeholder="Category" /><input id="newItemSub" placeholder="Subcategory" /><input id="newItemUnit" placeholder="Unit (nos/pkt/box)" />
+            <button onClick={async () => { const name = document.getElementById('newItemName').value.trim(); if (!name) return alert('Enter item name'); const r = await fetch(API + '/api/items', { method: 'POST', headers: headers(), body: JSON.stringify({ name, category: document.getElementById('newItemCat').value, subcategory: document.getElementById('newItemSub').value, unit: document.getElementById('newItemUnit').value || 'nos', aliases: name }) }); alert(r.ok ? 'Added: ' + name : 'Could not add'); loadAll() }}>Add item</button></div>
           {items.filter(x => (x.name + x.category + (x.subcategory||'')).toLowerCase().includes(search.toLowerCase())).slice(0, 200).map((x, i) =>
             <div className="card" key={i}><b>{x.name}</b> <span className="meta">{x.category} / {x.subcategory} · {x.unit}</span></div>)}</>}
         {tab === 'status' && <><h2>Delivery Status</h2>
-          {inbox.filter(x => x.kind === 'status').slice(0, 30).map(x => <div className="card" key={x.id}><b>{x.body.replace('[delivery ','').replace(']','')}</b> <span className="meta">{labels[x.customer_code] || x.customer_code} · {new Date(x.created_at + 'Z').toLocaleString('en-IN', { timeZone: 'Asia/Kolkata' })}</span></div>)}</>}
+          {Object.values(inbox.filter(x => x.kind === 'status').reduce((m,x) => { if (!m[x.customer_code]) m[x.customer_code] = x; return m }, {})).map(x => <div className="card" key={x.id}><b>{x.body.replace('[delivery ','').replace(']','')}</b> <span className="meta">{labels[x.customer_code] || x.customer_code} · {new Date(x.created_at + 'Z').toLocaleString('en-IN', { timeZone: 'Asia/Kolkata' })}</span></div>)}</>}
       </main>
       {toast && <div className="toast" onClick={() => setToast('')}>{toast} ✕</div>}
     </div>

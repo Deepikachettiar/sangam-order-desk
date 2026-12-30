@@ -141,7 +141,7 @@ async function autoReply(env, message, body) {
         await env.DB.prepare("UPDATE sender_codes SET asked_company=1 WHERE sender=?").bind(sender).run();
       } else {
         // try to capture company from reply: first line = company, second = branch/person
-        const parts = body.split(/[\n,;]+/).map(s=>s.trim()).filter(Boolean);
+        const parts = body.split(/[\n,;]+/).map(s=>s.trim().replace(/^(company name|branch|name|my name)\s*:\s*/i,'')).filter(Boolean);
         if (parts.length && !/\d+\s*(kg|pkt|box|case|nos|ream)/i.test(body)) {
           await env.DB.prepare("UPDATE sender_codes SET label=?, branch=?, person=? WHERE sender=?").bind(parts[0].slice(0,120), (parts[1]||"").slice(0,80), (parts[2]||"").slice(0,80), sender).run();
           await sendWhatsApp(env, sender, `Thank you. We have saved this number for ${parts[0]}${parts[1] ? " - " + parts[1] : ""}. Please send your order and we will confirm it here.`);
