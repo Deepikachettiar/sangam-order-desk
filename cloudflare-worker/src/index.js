@@ -243,16 +243,19 @@ if(key.value)saveKey()
 
 
 
+const CORS={"Access-Control-Allow-Origin":"*","Access-Control-Allow-Headers":"content-type,x-dashboard-key","Access-Control-Allow-Methods":"GET,POST,PATCH,OPTIONS"};
+function jsonCors(data,init={}){return Response.json(data,{...init,headers:{...(init.headers||{}),...CORS}})}
 export default {
   async fetch(request, env) {
     const url = new URL(request.url);
+    if (request.method === "OPTIONS") return new Response(null,{headers:CORS});
     if (url.pathname === "/health") return Response.json({ status: "ok", service: "Sangam Order Desk" });
     if (url.pathname === "/" || url.pathname === "/website") return new Response("<!doctype html>\n<html lang=\"en\"><head><meta charset=\"utf-8\"><meta name=\"viewport\" content=\"width=device-width,initial-scale=1\">\n<title>Sangam Marketing Services | Office Supplies Wholesale Bengaluru</title>\n<meta name=\"description\" content=\"Sangam Marketing Services supplies office stationery, computer consumables, housekeeping, packing and pantry materials to businesses in Bengaluru.\">\n<style>body{font-family:Arial,sans-serif;margin:0;color:#17365d;line-height:1.6}header,main,footer{max-width:900px;margin:auto;padding:32px 20px}h1{font-size:42px;margin:8px 0}.tag{color:#3f69af;font-weight:bold}.grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(220px,1fr));gap:16px}.card{border:1px solid #d9eaf7;border-radius:14px;padding:18px}footer{background:#f4f8fc;max-width:none}footer div{max-width:900px;margin:auto}.todo{background:#fff2cc;padding:12px;border-radius:10px}</style></head>\n<body><header><p class=\"tag\">The Stationery World</p><h1>Sangam Marketing Services</h1><p>Wholesale supplier of office stationery, computer consumables, housekeeping, packing and pantry materials for businesses in Bengaluru.</p><p><strong>Original \u00b7 Honest \u00b7 Prompt Service</strong></p></header>\n<main><h2>What we supply</h2><div class=\"grid\">\n<section class=\"card\"><h3>Office Stationery</h3><p>Copier paper, pens, markers, files, folders, tapes, registers and desk essentials.</p></section>\n<section class=\"card\"><h3>Computer Consumables</h3><p>Toner, cartridges, storage media and computer accessories.</p></section>\n<section class=\"card\"><h3>Housekeeping</h3><p>Tissues, cleaning chemicals, cloths, mops, bins and hygiene supplies.</p></section>\n<section class=\"card\"><h3>Pantry</h3><p>Tea, coffee, packaged drinking water, biscuits, cups and pantry essentials.</p></section>\n<section class=\"card\"><h3>Packing Materials</h3><p>Wrap, covers, strapping and packing tools.</p></section>\n<section class=\"card\"><h3>Own Brands</h3><p>Quality products supplied through Sangam at optimised cost.</p></section></div>\n<h2>Contact</h2><p>Phone: <a href=\"tel:+919341236418\">+91 93412 36418</a></p><p class=\"todo\">Public business address and email to be copied from Meta before publishing, as approved by Deepika. WhatsApp ordering number is different and will be added after WhatsApp setup.</p></main>\n<footer><div><strong>Sangam Marketing Services</strong><br>Bengaluru, Karnataka, India</div></footer></body></html>\n", { headers: { "content-type": "text/html; charset=utf-8" } });
     if (url.pathname === "/privacy") return new Response(`<!doctype html><title>Sangam Order Desk Privacy Policy</title><main style="font-family:Arial;max-width:760px;margin:40px auto;line-height:1.6"><h1>Sangam Order Desk Privacy Policy</h1><p>Effective 27 December 2026.</p><p>Sangam Marketing Services uses Sangam Order Desk to receive and process WhatsApp order messages sent to Sangam, including message content, sender phone number/profile details provided by WhatsApp, order details and billing/rate history needed to fulfil orders and payment follow-up.</p><p>Data is used only to process orders, clarify items, prepare bills, provide service and meet legal/accounting duties. Data is not sold. Access is limited to authorised Sangam personnel and service providers needed to operate messaging/hosting.</p><p>Data is retained while needed for orders, accounts and legal records, then deleted or anonymised where practical. Customers may contact Sangam Marketing Services on +91 93412 36418 to request access, correction or deletion subject to legal/accounting retention.</p></main>`, { headers: { "content-type": "text/html; charset=utf-8" } });
     if (url.pathname === "/" || url.pathname === "/dashboard") return new Response(DASHBOARD, { headers: { "content-type": "text/html; charset=utf-8" } });
 
     if (url.pathname.startsWith("/api/")) {
-      if (!authorised(request, env)) return Response.json({ error: "unauthorised" }, { status: 401 });
+      if (!authorised(request, env)) return jsonCors({ error: "unauthorised" }, { status: 401 });
       await ensureTables(env);
       if (url.pathname === "/api/inbox" && request.method === "GET") {
         const senders = await env.DB.prepare("SELECT DISTINCT json_extract(raw_json,'$.from') AS sender FROM inbox WHERE json_extract(raw_json,'$.from') IS NOT NULL").all();
@@ -262,7 +265,7 @@ export default {
         }
         try { await env.DB.prepare("ALTER TABLE sender_codes ADD COLUMN label TEXT").run(); } catch(e) {} try { await env.DB.prepare("ALTER TABLE sender_codes ADD COLUMN branch TEXT").run(); } catch(e) {}
         const { results } = await env.DB.prepare("SELECT inbox.id,inbox.kind,inbox.body,inbox.created_at,substr(json_extract(inbox.raw_json,'$.from'),-4) AS sender_last4,sender_codes.code AS customer_code, sender_codes.label AS customer_label, sender_codes.branch AS customer_branch FROM inbox LEFT JOIN sender_codes ON sender_codes.sender=json_extract(inbox.raw_json,'$.from') ORDER BY inbox.id DESC LIMIT 50").all();
-        return Response.json(results);
+        return jsonCors(results);
       }
       if (url.pathname === "/api/parse" && request.method === "POST") {
         const data = await request.json();
@@ -277,33 +280,33 @@ export default {
           const row = await env.DB.prepare("SELECT default_rate FROM customer_rates WHERE customer_code=? AND item=? AND unit=?").bind(data.customer || "", l.item, l.unit).first();
           l.previous_rate = row ? row.default_rate : null; l.rate = l.previous_rate;
         }
-        return Response.json(lines);
+        return jsonCors(lines);
       }
       if (url.pathname === "/api/reply" && request.method === "POST") {
         const data = await request.json();
-        if (!env.WHATSAPP_TOKEN || !env.WHATSAPP_PHONE_ID) return Response.json({ error: "WhatsApp sending not configured yet" }, { status: 503 });
+        if (!env.WHATSAPP_TOKEN || !env.WHATSAPP_PHONE_ID) return jsonCors({ error: "WhatsApp sending not configured yet" }, { status: 503 });
         const row = await env.DB.prepare("SELECT json_extract(raw_json,'$.from') AS sender FROM inbox WHERE id=?").bind(data.inbox_id).first();
-        if (!row || !row.sender) return Response.json({ error: "Sender not found for this message" }, { status: 404 });
+        if (!row || !row.sender) return jsonCors({ error: "Sender not found for this message" }, { status: 404 });
         const res = await fetch(`https://graph.facebook.com/v21.0/${env.WHATSAPP_PHONE_ID}/messages`, { method: "POST", headers: { "Authorization": `Bearer ${env.WHATSAPP_TOKEN}`, "Content-Type": "application/json" }, body: JSON.stringify({ messaging_product: "whatsapp", to: row.sender, type: "text", text: { body: String(data.text || "").slice(0, 4000) } }) });
         const out = await res.json().catch(() => ({}));
-        if (!res.ok) return Response.json({ error: "Meta rejected send", detail: out.error?.message || res.status }, { status: 502 });
-        return Response.json({ sent: true, message_id: out.messages?.[0]?.id || null });
+        if (!res.ok) return jsonCors({ error: "Meta rejected send", detail: out.error?.message || res.status }, { status: 502 });
+        return jsonCors({ sent: true, message_id: out.messages?.[0]?.id || null });
       }
       if (url.pathname === "/api/reply-template" && request.method === "POST") {
         const data = await request.json();
-        if (!env.WHATSAPP_TOKEN || !env.WHATSAPP_PHONE_ID) return Response.json({ error: "WhatsApp sending not configured yet" }, { status: 503 });
+        if (!env.WHATSAPP_TOKEN || !env.WHATSAPP_PHONE_ID) return jsonCors({ error: "WhatsApp sending not configured yet" }, { status: 503 });
         const row = await env.DB.prepare("SELECT json_extract(raw_json,'$.from') AS sender FROM inbox WHERE id=?").bind(data.inbox_id).first();
-        if (!row || !row.sender) return Response.json({ error: "Sender not found" }, { status: 404 });
+        if (!row || !row.sender) return jsonCors({ error: "Sender not found" }, { status: 404 });
         const params = (data.params || []).map(v => ({ type: "text", text: String(v).slice(0, 500) }));
         const res = await fetch(`https://graph.facebook.com/v21.0/${env.WHATSAPP_PHONE_ID}/messages`, { method: "POST", headers: { "Authorization": `Bearer ${env.WHATSAPP_TOKEN}`, "Content-Type": "application/json" }, body: JSON.stringify({ messaging_product: "whatsapp", to: row.sender, type: "template", template: { name: data.template || "order_confirmation", language: { code: "en" }, components: [{ type: "body", parameters: params }] } }) });
         const out = await res.json().catch(() => ({}));
-        if (!res.ok) return Response.json({ error: "Meta rejected template send", detail: out.error?.message || res.status }, { status: 502 });
-        return Response.json({ sent: true, template: data.template || "order_confirmation" });
+        if (!res.ok) return jsonCors({ error: "Meta rejected template send", detail: out.error?.message || res.status }, { status: 502 });
+        return jsonCors({ sent: true, template: data.template || "order_confirmation" });
       }
       if (url.pathname === "/api/orders" && request.method === "GET") {
         for (const col of ["workflow_status TEXT DEFAULT 'New'","payment_status TEXT DEFAULT 'Unpaid'","updated_at TEXT","last_inbox_id INTEGER DEFAULT 0"]) { try { await env.DB.prepare(`ALTER TABLE orders ADD COLUMN ${col}`).run(); } catch(e) {} }
         const { results } = await env.DB.prepare("SELECT id,customer_code,status,created_at,workflow_status,payment_status,updated_at,lines_json,raw_text,COALESCE(last_inbox_id,0) AS last_inbox_id FROM orders ORDER BY id DESC LIMIT 50").all();
-        return Response.json(results);
+        return jsonCors(results);
       }
       if (url.pathname === "/api/orders" && request.method === "POST") {
         const data = await request.json();
@@ -329,37 +332,37 @@ export default {
           else
             await env.DB.prepare("UPDATE customer_rates SET last_rate=?,updated_at=CURRENT_TIMESTAMP WHERE customer_code=? AND item=? AND unit=?").bind(l.rate, data.customer, l.item, l.unit).run();
         }
-        return Response.json({ saved_order_id: inserted.meta.last_row_id, status });
+        return jsonCors({ saved_order_id: inserted.meta.last_row_id, status });
       }
       if (url.pathname.startsWith("/api/orders/") && request.method === "PATCH") {
         const id = url.pathname.split("/").pop(); const data = await request.json();
         const wf = ["New","Needs confirmation","Confirmed","Packing","Billed","Delivered","Cancelled"];
         const pay = ["Unpaid","Part paid","Paid"];
-        if (data.workflow_status && !wf.includes(data.workflow_status)) return Response.json({error:"bad workflow status"},{status:400});
-        if (data.payment_status && !pay.includes(data.payment_status)) return Response.json({error:"bad payment status"},{status:400});
+        if (data.workflow_status && !wf.includes(data.workflow_status)) return jsonCors({error:"bad workflow status"},{status:400});
+        if (data.payment_status && !pay.includes(data.payment_status)) return jsonCors({error:"bad payment status"},{status:400});
         await env.DB.prepare("UPDATE orders SET workflow_status=COALESCE(?,workflow_status), payment_status=COALESCE(?,payment_status), updated_at=CURRENT_TIMESTAMP WHERE id=?").bind(data.workflow_status||null,data.payment_status||null,id).run();
-        return Response.json({updated:true,id});
+        return jsonCors({updated:true,id});
       }
       if ((url.pathname.startsWith("/api/media/") || url.pathname === "/api/transcribe") && request.method !== "OPTIONS") {
-        if (!env.WHATSAPP_TOKEN) return Response.json({error:"token missing"},{status:503});
+        if (!env.WHATSAPP_TOKEN) return jsonCors({error:"token missing"},{status:503});
         let inboxId = url.pathname.startsWith("/api/media/") ? url.pathname.split("/").pop() : (await request.json()).inbox_id;
         const row = await env.DB.prepare("SELECT raw_json,kind FROM inbox WHERE id=?").bind(inboxId).first();
-        if (!row) return Response.json({error:"message not found"},{status:404});
+        if (!row) return jsonCors({error:"message not found"},{status:404});
         const msg = JSON.parse(row.raw_json || "{}");
         const media = msg.image || msg.audio || msg.voice || msg.document || msg.video || {};
-        if (!media.id) return Response.json({error:"no media in this message"},{status:404});
+        if (!media.id) return jsonCors({error:"no media in this message"},{status:404});
         const metaRes = await fetch(`https://graph.facebook.com/v21.0/${media.id}`, {headers:{Authorization:`Bearer ${env.WHATSAPP_TOKEN}`}});
         const meta = await metaRes.json().catch(()=>({}));
-        if (!metaRes.ok || !meta.url) return Response.json({error:"Meta media lookup failed",detail:meta.error?.message||metaRes.status},{status:502});
+        if (!metaRes.ok || !meta.url) return jsonCors({error:"Meta media lookup failed",detail:meta.error?.message||metaRes.status},{status:502});
         const fileRes = await fetch(meta.url, {headers:{Authorization:`Bearer ${env.WHATSAPP_TOKEN}`}});
-        if (!fileRes.ok) return Response.json({error:"media download failed"},{status:502});
+        if (!fileRes.ok) return jsonCors({error:"media download failed"},{status:502});
         if (url.pathname === "/api/transcribe") {
-          if (!env.AI) return Response.json({error:"AI transcription not enabled yet"},{status:503});
+          if (!env.AI) return jsonCors({error:"AI transcription not enabled yet"},{status:503});
           const buf = await fileRes.arrayBuffer();
           let out;
           try { let bin=""; const bytes=new Uint8Array(buf); for (let i=0;i<bytes.length;i+=8192) bin += String.fromCharCode(...bytes.subarray(i,i+8192)); out = await env.AI.run("@cf/openai/whisper-large-v3-turbo", {audio: btoa(bin)}); }
           catch(e) { out = await env.AI.run("@cf/openai/whisper", {audio:[...new Uint8Array(buf)]}); }
-          return Response.json({text: out.text || ""});
+          return jsonCors({text: out.text || ""});
         }
         return new Response(fileRes.body, {headers:{"Content-Type": meta.mime_type || fileRes.headers.get("content-type") || "application/octet-stream"}});
       }
@@ -367,20 +370,20 @@ export default {
         const data = await request.json();
         try { await env.DB.prepare("ALTER TABLE sender_codes ADD COLUMN label TEXT").run(); } catch(e) {} try { await env.DB.prepare("ALTER TABLE sender_codes ADD COLUMN branch TEXT").run(); } catch(e) {}
         try { await env.DB.prepare("ALTER TABLE sender_codes ADD COLUMN branch TEXT").run(); } catch(e) {} await env.DB.prepare("UPDATE sender_codes SET label=?, branch=? WHERE code=?").bind(String(data.label||"").slice(0,120), String(data.branch||"").slice(0,80), data.code).run();
-        return Response.json({updated:true, code:data.code, label:data.label});
+        return jsonCors({updated:true, code:data.code, label:data.label});
       }
       if (url.pathname === "/api/items" && request.method === "GET") {
         const { results } = await env.DB.prepare("SELECT name,category,subcategory,unit,aliases FROM catalogue_items ORDER BY name").all();
-        return Response.json(results);
+        return jsonCors(results);
       }
       if (url.pathname === "/api/items" && request.method === "POST") {
         const d = await request.json();
-        if (!d.name) return Response.json({ error: "name required" }, { status: 400 });
+        if (!d.name) return jsonCors({ error: "name required" }, { status: 400 });
         await env.DB.prepare("INSERT INTO catalogue_items(name,category,subcategory,unit,aliases) VALUES(?,?,?,?,?) ON CONFLICT(name) DO UPDATE SET category=excluded.category,subcategory=excluded.subcategory,unit=excluded.unit,aliases=excluded.aliases")
           .bind(d.name, d.category || "", d.subcategory || "", d.unit || "", d.aliases || "").run();
-        return Response.json({ saved: d.name });
+        return jsonCors({ saved: d.name });
       }
-      return Response.json({ error: "not found" }, { status: 404 });
+      return jsonCors({ error: "not found" }, { status: 404 });
     }
 
     if (url.pathname !== "/webhooks/whatsapp") return new Response("Not found", { status: 404 });
@@ -409,7 +412,7 @@ export default {
           await env.DB.prepare("INSERT OR IGNORE INTO inbox (message_id, kind, body, raw_json) VALUES (?, ?, ?, ?)")
             .bind((st.id || crypto.randomUUID()) + ":" + st.status, "status", `[delivery ${st.status}${err ? " - " + err : ""}]`, JSON.stringify(st)).run();
         }
-      return Response.json({ received });
+      return jsonCors({ received });
     }
     return new Response("Method not allowed", { status: 405 });
   }
