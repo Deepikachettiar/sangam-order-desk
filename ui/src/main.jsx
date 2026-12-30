@@ -131,11 +131,9 @@ function App() {
             </div>))}
         </>}
         {tab === 'orders' && <><h2>All Orders</h2>
-          <div className="tabs">{['All','Today','Yesterday','Last week','Last month','Custom'].map(f =>
-            <button key={f} className={dateFilter === f ? 'active' : ''} onClick={() => setDateFilter(f)}>{f}</button>)}
-            {dateFilter === 'Custom' && <input type="date" value={customDate} onChange={e => setCustomDate(e.target.value)} />}</div>
-          <div className="tabs">{['All', ...STATUSES, 'Unpaid', 'Paid'].map(f =>
-            <button key={f} className={filter === f ? 'active' : ''} onClick={() => setFilter(f)}>{f}</button>)}</div>
+          <div className="card"><label>Date <select value={dateFilter} onChange={e => setDateFilter(e.target.value)}>{['All','Today','Yesterday','Last week','Last month','Custom'].map(f => <option key={f}>{f}</option>)}</select></label>
+          {dateFilter === 'Custom' && <input type="date" value={customDate} onChange={e => setCustomDate(e.target.value)} />}
+          <label>Status <select value={filter} onChange={e => setFilter(e.target.value)}>{['All', ...STATUSES, 'Unpaid', 'Paid'].map(f => <option key={f}>{f}</option>)}</select></label></div>
           {filtered.length === 0 && <p>No orders in this tab.</p>}{filtered.map(o => { const ls = JSON.parse(o.lines_json || '[]'); return (
             <div className="card" key={o.id} onClick={() => { setLines(ls); setReview({ code: o.customer_code, text: o.raw_text || '', inboxId: o.last_inbox_id }); setTab('review') }}>
               <b>Order #{o.id}</b> · {labels[o.customer_code] || o.customer_code} <span className="pill">{o.workflow_status || 'New'}</span><span className="pill">{o.payment_status || 'Unpaid'}</span>
