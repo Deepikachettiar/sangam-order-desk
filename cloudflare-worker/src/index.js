@@ -100,6 +100,25 @@ function parseOrder(text) {
 }
 
 
+
+async function parseOrderAI(env, text) {
+  const fallback = parseOrder(text);
+  if (!env.AI || !text) return fallback;
+  try {
+    const prompt = `You read wholesale office-supplies orders sent on WhatsApp in India. Split the message into order lines. Ignore greetings and filler. For each line return item (standard product name), subcategory (brand, size like A4/A3, GSM, pages, colour, type - joined with " \u00b7 ", empty if none), qty (number or null), unit (nos/pkt/box/case/bundle/bottle/kg/ream/roll/can or empty), question (what staff must confirm, empty if clear). "200 pages 10 nos" means subcategory 200 pages, qty 10 nos. "5 pieces" means qty 5 nos. Reply ONLY with a JSON array, no other text. Message: ${JSON.stringify(text)}`;
+    const out = await env.AI.run("@cf/meta/llama-3.1-8b-instruct", { messages: [{ role: "user", content: prompt }], max_tokens: 800 });
+    const raw = typeof out === "string" ? out : (out.response || "");
+    const match = raw.match(/\[[\s\S]*\]/); if (!match) return fallback;
+    const rows = JSON.parse(match[0]);
+    if (!Array.isArray(rows) || !rows.length) return fallback;
+    return rows.map(r => ({
+      customer_text: text, item: String(r.item || "Unmatched item"), subcategory: String(r.subcategory || ""),
+      qty: r.qty == null ? null : Number(r.qty), unit: String(r.unit || ""),
+      status: r.question ? "Needs confirmation" : "Ready to review", question: String(r.question || "")
+    }));
+  } catch(e) { return fallback; }
+}
+
 async function sendWhatsApp(env, to, text) {
   if (!env.WHATSAPP_TOKEN || !env.WHATSAPP_PHONE_ID || !to) return false;
   const res = await fetch(`https://graph.facebook.com/v21.0/${env.WHATSAPP_PHONE_ID}/messages`, { method: "POST", headers: { "Authorization": `Bearer ${env.WHATSAPP_TOKEN}`, "Content-Type": "application/json" }, body: JSON.stringify({ messaging_product: "whatsapp", to, type: "text", text: { body: text.slice(0, 4000) } }) });
@@ -131,7 +150,7 @@ async function autoReply(env, message, body) {
       }
       return;
     }
-    const lines = parseOrder(body);
+    const lines = await parseOrderAI(env, body);
     if (!lines.length) return;
     const matched = lines.filter(l => l.item !== "Unmatched item");
     const unmatched = lines.filter(l => l.item === "Unmatched item");
@@ -287,7 +306,7 @@ export default {
       }
       if (url.pathname === "/api/parse" && request.method === "POST") {
         const data = await request.json();
-        const lines = parseOrder(data.text || "");
+        const lines = await parseOrderAI(env, data.text || "");
         const custom = await env.DB.prepare("SELECT name,aliases FROM catalogue_items").all();
         for (const l of lines) if (l.item === "Unmatched item") {
           let hit = (custom.results || []).find(c => [c.name, ...(c.aliases || "").split(",")].some(a => a.trim() && l.customer_text.toLowerCase().includes(a.trim().toLowerCase())));

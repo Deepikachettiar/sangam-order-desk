@@ -15,6 +15,8 @@ function App() {
   const [review, setReview] = useState(null)
   const [lines, setLines] = useState([])
   const [toast, setToast] = useState('')
+  const [items, setItems] = useState([])
+  const [search, setSearch] = useState('')
   const lastSeen = useRef(parseInt(localStorage.getItem('sangamLastSeen') || '0'))
 
   const headers = () => ({ 'Content-Type': 'application/json', 'x-dashboard-key': key })
@@ -30,7 +32,7 @@ function App() {
       fetch(API + '/api/orders', { headers: headers() })
     ])
     if (!a.ok) { setToast('Wrong password'); return false }
-    const rows = await a.json(); setInbox(rows); setOrders(await b.json()); setLoggedIn(true)
+    const rows = await a.json(); setInbox(rows); setOrders(await b.json()); setLoggedIn(true); fetch(API + '/api/items', { headers: headers() }).then(r => r.json()).then(setItems).catch(() => {})
     const fresh = rows.filter(x => x.kind !== 'status' && x.id > lastSeen.current)
     if (fresh.length && loggedIn) {
       setToast('New order from ' + (labels[fresh[0].customer_code] || fresh[0].customer_code))
@@ -97,13 +99,13 @@ function App() {
     <div className="layout">
       <aside>
         <h1>Sangam Order Desk</h1><p>WhatsApp orders, made simple</p>
-        {[['queue','New Orders'],['orders','All Orders'],['review','Order Review'],['status','Delivery Status']].map(([id, label]) =>
+        {[['queue','New Orders'],['orders','All Orders'],['review','Order Review'],['catalogue','Catalogue'],['status','Delivery Status']].map(([id, label]) =>
           <button key={id} className={tab === id ? 'active' : ''} onClick={() => setTab(id)}>{label}{id === 'queue' && newCount > 0 && <span className="badge">{newCount}</span>}</button>)}
         <button onClick={logout} className="logout">Logout</button>
       </aside>
       <main>
         {tab === 'queue' && <><h2>New Orders</h2>
-          {Object.entries(byCustomer).map(([code, rows]) => (
+          {Object.keys(byCustomer).length === 0 && <p>No customer messages yet.</p>}{Object.entries(byCustomer).map(([code, rows]) => (
             <div className="card" key={code}>
               <b>{labels[code] || code}</b> <span className="meta">{code} · ending {rows[0].sender_last4}</span>
               {openOrder(code) && <span className="pill">Open order #{openOrder(code).id} · {openOrder(code).workflow_status}</span>}
@@ -117,7 +119,7 @@ function App() {
         {tab === 'orders' && <><h2>All Orders</h2>
           <div className="tabs">{['All', ...STATUSES, 'Unpaid', 'Paid'].map(f =>
             <button key={f} className={filter === f ? 'active' : ''} onClick={() => setFilter(f)}>{f}</button>)}</div>
-          {filtered.map(o => { const ls = JSON.parse(o.lines_json || '[]'); return (
+          {filtered.length === 0 && <p>No orders in this tab.</p>}{filtered.map(o => { const ls = JSON.parse(o.lines_json || '[]'); return (
             <div className="card" key={o.id} onClick={() => { setLines(ls); setReview({ code: o.customer_code, text: o.raw_text || '', inboxId: o.last_inbox_id }); setTab('review') }}>
               <b>Order #{o.id}</b> · {labels[o.customer_code] || o.customer_code} <span className="pill">{o.workflow_status || 'New'}</span><span className="pill">{o.payment_status || 'Unpaid'}</span>
               <p>{ls.map(l => `${l.item}${l.subcategory ? ' (' + l.subcategory + ')' : ''} x ${l.qty ?? '?'} ${l.unit}`).join(', ')}</p>
@@ -140,9 +142,15 @@ function App() {
               <td>{l.unit}</td><td>{l.previous_rate ?? '—'}</td>
               <td><input value={l.rate ?? ''} onChange={e => { const n = [...lines]; n[i].rate = parseFloat(e.target.value); setLines(n) }} /></td>
               <td>{l.status}<br /><span className="meta">{l.question}</span></td></tr>)}</tbody></table>
+            {(() => { const sub = lines.reduce((s,l) => s + (parseFloat(l.qty)||0)*(parseFloat(l.rate)||0), 0); return <p><b>Subtotal Rs {sub.toFixed(2)} · GST 18% Rs {(sub*0.18).toFixed(2)} · Grand total Rs {(sub*1.18).toFixed(2)}</b></p> })()}
             <button onClick={saveOrder}>Save order</button>
+            <button onClick={async () => { const summary = 'Namaste, Sangam Marketing Services received your order:\n' + lines.map(l => '- ' + l.item + (l.subcategory ? ' (' + l.subcategory + ')' : '') + ' x ' + (l.qty ?? '?') + ' ' + l.unit).join('\n') + '\nPlease confirm this is correct.'; if (!confirm('Send this WhatsApp message?\n\n' + summary)) return; const r = await fetch(API + '/api/reply', { method: 'POST', headers: headers(), body: JSON.stringify({ inbox_id: review.inboxId, text: summary }) }); alert(await r.text()) }}>Send confirmation on WhatsApp</button>
           </div>}
         </>}
+        {tab === 'catalogue' && <><h2>Catalogue ({items.length} items)</h2>
+          <input placeholder="Search items" value={search} onChange={e => setSearch(e.target.value)} />
+          {items.filter(x => (x.name + x.category + (x.subcategory||'')).toLowerCase().includes(search.toLowerCase())).slice(0, 200).map((x, i) =>
+            <div className="card" key={i}><b>{x.name}</b> <span className="meta">{x.category} / {x.subcategory} · {x.unit}</span></div>)}</>}
         {tab === 'status' && <><h2>Delivery Status</h2>
           {inbox.filter(x => x.kind === 'status').map(x => <p key={x.id}>{x.body}</p>)}</>}
       </main>
