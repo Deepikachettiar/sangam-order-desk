@@ -134,7 +134,10 @@ async function sendConfirmation(){if(!selectedInboxId){alert('Click the customer
 async function sendTemplate(){if(!selectedInboxId){alert('Click the customer message first');return}let items=lines.map(l=>l.item+' x '+(l.qty??'?')+' '+l.unit).join(', ');if(!confirm('Send approved order_confirmation template with: '+items))return;let r=await fetch('/api/reply-template',{method:'POST',headers:headers(),body:JSON.stringify({inbox_id:selectedInboxId,template:'order_confirmation',params:['Customer',items]})});alert(await r.text());setTimeout(loadInbox,3000)}
 async function addItem(){let r=await fetch('/api/items',{method:'POST',headers:headers(),body:JSON.stringify({name:newName.value,category:newCat.value,subcategory:newSub.value,unit:newUnit.value,aliases:newAliases.value})});alert(await r.text());loadItems()}
 async function loadItems(){let r=await fetch('/api/items',{headers:headers()});if(!r.ok)return;let rows=await r.json();let q=(document.getElementById('search')?.value||'').toLowerCase();rows=rows.filter(x=>!q||(x.name+' '+x.category+' '+x.subcategory).toLowerCase().includes(q));items.innerHTML='<p><b>'+rows.length+' items</b></p>'+rows.map(x=>'<p>'+x.name+' · '+x.category+' / '+x.subcategory+' · '+x.unit+'</p>').join('')}
-async function loadOrders(){let r=await fetch('/api/orders',{headers:headers()});if(!r.ok)return;let o=await r.json();orders.innerHTML=o.map(x=>'<p>#'+x.id+' '+x.customer_code+' · '+x.status+' · '+ist(x.created_at)+'</p>').join('')||'No saved orders yet'}
+async function loadOrders(){let r=await fetch('/api/orders',{headers:headers()});if(!r.ok)return;let o=await r.json();let counts={};o.forEach(x=>counts[x.workflow_status||'New']=(counts[x.workflow_status||'New']||0)+1);
+orders.innerHTML='<p><b>'+Object.entries(counts).map(([k,v])=>k+': '+v).join(' · ')+'</b></p>'+o.map(x=>{let lines=[];try{lines=JSON.parse(x.lines_json||'[]')}catch(e){}let total=lines.reduce((s,l)=>s+(parseFloat(l.qty)||0)*(parseFloat(l.rate)||0),0);
+return '<div class=card><b>Order #'+x.id+'</b> · '+x.customer_code+' · '+ist(x.created_at)+(total?' · Rs '+total.toFixed(2):'')+'<br>'+lines.map(l=>l.item+' x '+(l.qty??'?')+' '+l.unit).join(', ')+'<br><label>Status <select onchange="setStatus('+x.id+',\'workflow_status\',this.value)">'+['New','Needs confirmation','Confirmed','Packing','Billed','Delivered','Cancelled'].map(s=>'<option '+(s===(x.workflow_status||'New')?'selected':'')+'>'+s+'</option>').join('')+'</select></label> <label>Payment <select onchange="setStatus('+x.id+',\'payment_status\',this.value)">'+['Unpaid','Part paid','Paid'].map(s=>'<option '+(s===(x.payment_status||'Unpaid')?'selected':'')+'>'+s+'</option>').join('')+'</select></label></div>'}).join('')||'No saved orders yet'}
+async function setStatus(id,field,value){let body={};body[field]=value;await fetch('/api/orders/'+id,{method:'PATCH',headers:headers(),body:JSON.stringify(body)});loadOrders()}
 if(key.value){loadInbox();loadOrders();loadItems()}
 </script></body></html>`;
 
@@ -213,6 +216,15 @@ export default {
             await env.DB.prepare("UPDATE customer_rates SET last_rate=?,updated_at=CURRENT_TIMESTAMP WHERE customer_code=? AND item=? AND unit=?").bind(l.rate, data.customer, l.item, l.unit).run();
         }
         return Response.json({ saved_order_id: inserted.meta.last_row_id, status });
+      }
+      if (url.pathname.startsWith("/api/orders/") && request.method === "PATCH") {
+        const id = url.pathname.split("/").pop(); const data = await request.json();
+        const wf = ["New","Needs confirmation","Confirmed","Packing","Billed","Delivered","Cancelled"];
+        const pay = ["Unpaid","Part paid","Paid"];
+        if (data.workflow_status && !wf.includes(data.workflow_status)) return Response.json({error:"bad workflow status"},{status:400});
+        if (data.payment_status && !pay.includes(data.payment_status)) return Response.json({error:"bad payment status"},{status:400});
+        await env.DB.prepare("UPDATE orders SET workflow_status=COALESCE(?,workflow_status), payment_status=COALESCE(?,payment_status), updated_at=CURRENT_TIMESTAMP WHERE id=?").bind(data.workflow_status||null,data.payment_status||null,id).run();
+        return Response.json({updated:true,id});
       }
       if (url.pathname === "/api/items" && request.method === "GET") {
         const { results } = await env.DB.prepare("SELECT name,category,subcategory,unit,aliases FROM catalogue_items ORDER BY name").all();
