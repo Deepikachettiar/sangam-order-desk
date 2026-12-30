@@ -96,84 +96,93 @@ function authorised(request, env) {
 }
 
 const DASHBOARD = `<!doctype html><html><head><meta charset=utf-8><meta name=viewport content="width=device-width,initial-scale=1"><title>Sangam Order Desk</title><style>
-body{font-family:Arial;margin:0;color:#17365d;background:#eef3fa}header{background:#17365d;color:white;padding:16px 22px}header h1{margin:0;font-size:26px}header p{margin:4px 0 0;opacity:.85}
-nav{display:flex;gap:8px;flex-wrap:wrap;background:white;padding:10px 22px;border-bottom:2px solid #b4c6e7;position:sticky;top:0;z-index:5}
-nav button,.subtabs button{background:#dce9f7;color:#17365d;border:0;padding:10px 16px;border-radius:20px;cursor:pointer;font-weight:bold}
-nav button.active,.subtabs button.active{background:#2e75b6;color:white}
-main{max-width:1100px;margin:18px auto;padding:0 16px}.card{background:white;border-radius:14px;padding:18px;margin:14px 0;box-shadow:0 2px 8px #0001}
-section{display:none}section.active{display:block}.scroll{max-height:55vh;overflow:auto}
-textarea{width:100%;height:110px;box-sizing:border-box}table{border-collapse:collapse;width:100%}td,th{border:1px solid #b4c6e7;padding:7px;text-align:left}
-input{padding:7px}.warn{background:#fff2cc}button.act{background:#2e75b6;color:white;border:0;padding:10px 15px;border-radius:8px;margin:5px;cursor:pointer}
-.msg{white-space:pre-wrap;border-bottom:1px solid #dde6f2;padding:10px;cursor:pointer}.msg:hover{background:#f2f7fd}.badge{background:#17365d;color:white;border-radius:10px;padding:2px 8px;font-size:12px}
-.subtabs{display:flex;gap:8px;margin:10px 0}
+*{box-sizing:border-box}body{font-family:Segoe UI,Arial,sans-serif;margin:0;color:#16283f;background:#eef2f7;display:flex;min-height:100vh}
+aside{width:230px;background:#12263f;color:#fff;padding:22px 16px;position:sticky;top:0;height:100vh}aside h1{font-size:21px;margin:0 0 4px}aside p{opacity:.75;font-size:13px;margin:0 0 24px}
+aside button{display:flex;justify-content:space-between;align-items:center;width:100%;background:none;border:0;color:#dbe7f5;padding:12px 14px;border-radius:10px;font-size:15px;cursor:pointer;text-align:left;margin:4px 0}
+aside button.active{background:#2e75b6;color:#fff;font-weight:600}.badge{background:#e5484d;color:#fff;border-radius:12px;padding:1px 8px;font-size:12px;font-weight:700}
+main{flex:1;padding:24px;max-width:1150px}h2{margin:0 0 14px}.card{background:#fff;border-radius:14px;padding:18px;margin:0 0 14px;box-shadow:0 1px 4px rgba(18,38,63,.08)}
+section{display:none}section.active{display:block}.scroll{max-height:62vh;overflow:auto}
+button.act{background:#2e75b6;color:#fff;border:0;padding:10px 16px;border-radius:9px;margin:4px;cursor:pointer;font-size:14px}button.ghost{background:#dce9f7;color:#17365d}
+input,select,textarea{padding:9px;border:1px solid #b9c9dc;border-radius:8px;font-size:14px}textarea{width:100%;height:90px}
+table{border-collapse:collapse;width:100%}td,th{border-bottom:1px solid #e1eaf4;padding:9px;text-align:left;vertical-align:top}th{color:#5a718c;font-size:13px;text-transform:uppercase}
+.warn{background:#fff7e0}.order{border-left:5px solid #2e75b6}.order.new{border-left-color:#e5484d}.meta{color:#5a718c;font-size:13px}
+.pill{display:inline-block;background:#e3eef9;color:#17365d;border-radius:12px;padding:2px 10px;font-size:12px;font-weight:600;margin-right:6px}
+.subtabs button{background:#dce9f7;border:0;padding:9px 15px;border-radius:18px;cursor:pointer;font-weight:600;color:#17365d;margin-right:6px}.subtabs button.active{background:#2e75b6;color:#fff}
+.toast{position:fixed;right:20px;bottom:20px;background:#12263f;color:#fff;padding:14px 18px;border-radius:12px;box-shadow:0 6px 20px rgba(0,0,0,.25);display:none;max-width:340px}
+@media(max-width:760px){body{flex-direction:column}aside{width:100%;height:auto;position:static}main{padding:14px}}
 </style></head><body>
-<header><h1>Sangam Order Desk</h1><p>WhatsApp orders to clean rows, rates and GST draft. Human confirms before sending.</p></header>
-<nav>
-<button id=nav-inbox class=active onclick="show('inbox')">Live Inbox</button>
+<aside><h1>Sangam Order Desk</h1><p>WhatsApp orders, made simple</p>
+<button id=nav-queue class=active onclick="show('queue')">New Orders <span class=badge id=newBadge style="display:none">0</span></button>
+<button id=nav-orders onclick="show('orders')">All Orders</button>
 <button id=nav-review onclick="show('review')">Order Review</button>
 <button id=nav-catalogue onclick="show('catalogue')">Catalogue</button>
-<button id=nav-orders onclick="show('orders')">Saved Orders</button>
-</nav>
+<button id=nav-status onclick="show('status')">Delivery Status</button>
+</aside>
 <main>
-<div class=card><label>Dashboard key <input id=key type=password style="width:220px"></label><button class=act onclick="saveKey()">Unlock</button><span id=msg></span></div>
+<div class=card><label><b>Unlock</b> <input id=key type=password placeholder="Dashboard password"></label> <button class=act onclick="saveKey()">Unlock</button> <span id=msg class=meta></span></div>
 
-<section id=sec-inbox class=active><div class=card><h2>Live Inbox</h2>
-<div class=subtabs><button id=tab-messages class=active onclick="inboxTab('messages')">Customer Messages</button><button id=tab-status onclick="inboxTab('status')">Delivery Status</button></div>
-<button class=act onclick="loadInbox()">Refresh</button><button class=act onclick="combineSelected()">Combine ticked add-ons into one order</button>
-<div id=inbox class=scroll>Unlock to load.</div></div></section>
+<section id=sec-queue class=active><h2>New Orders</h2><p class=meta>Customers who messaged and are waiting. Click Open to review their order.</p><div id=queue>Unlock to load.</div></section>
 
-<section id=sec-review><div class=card><h2>Order Review & Confirmation</h2>
-<label>Customer code <input id=customer value=CUST-001></label>
-<textarea id=raw placeholder="Click a customer message in Live Inbox, or paste an order here"></textarea><br>
+<section id=sec-orders><h2>All Orders</h2><button class=act onclick="loadOrders()">Refresh</button><div id=orders></div></section>
+
+<section id=sec-review><h2>Order Review</h2><div class=card>
+<label>Customer code <input id=customer value=CUST-001></label> <span id=openOrderNote class=meta></span>
+<textarea id=raw placeholder="Customer order text appears here"></textarea><br>
 <button class=act onclick="parseOrder()">Read order</button><button class=act onclick="saveOrder()">Save order</button>
-<button class=act onclick="window.print()">Print bill draft</button><button class=act onclick="tallyXml()">Download Tally XML</button><button class=act onclick="sendConfirmation()">Send confirmation on WhatsApp</button><button class=act onclick="sendTemplate()">Send template (outside 24h)</button>
+<button class=act ghost onclick="window.print()">Print bill draft</button><button class=act ghost onclick="tallyXml()">Download Tally XML</button>
+<button class=act onclick="sendConfirmation()">Send confirmation</button><button class=act ghost onclick="sendTemplate()">Send template (after 24h)</button>
 <div id=out></div></div></section>
 
-<section id=sec-catalogue><div class=card><h2>Catalogue & Add New Item</h2>
-<input id=newName placeholder="Item name" style="width:200px"> <input id=newCat placeholder="Category" style="width:150px">
-<input id=newSub placeholder="Subcategory" style="width:150px"> <input id=newUnit placeholder="Unit" style="width:80px">
-<input id=newAliases placeholder="Customer spellings, comma separated" style="width:260px">
+<section id=sec-catalogue><h2>Catalogue</h2><div class=card>
+<input id=newName placeholder="Item name"> <input id=newCat placeholder="Category"> <input id=newSub placeholder="Subcategory"> <input id=newUnit placeholder="Unit" style="width:80px"> <input id=newAliases placeholder="Customer spellings, comma separated" style="width:240px">
 <button class=act onclick="addItem()">Add item</button>
-<p><input id=search placeholder="Search catalogue" oninput="loadItems()" style="width:260px"></p>
-<div id=items class=scroll></div></div></section>
+<p><input id=search placeholder="Search catalogue" oninput="loadItems()" style="width:280px"></p><div id=items class=scroll></div></div></section>
 
-<section id=sec-orders><div class=card><h2>Saved Orders</h2><button class=act onclick="loadOrders()">Refresh</button><div id=orders class=scroll></div></div></section>
-</main>
+<section id=sec-status><h2>Delivery Status</h2><div class=card><button class=act onclick="loadInbox()">Refresh</button><div id=statusList class=scroll></div></div></section>
+</main><div class=toast id=toast></div>
 <script>
-let lines=[],inboxRows=[],currentInboxTab='messages',selectedInboxId=null;
+let lines=[],inboxRows=[],selectedInboxId=null,lastSeenId=parseInt(localStorage.getItem('sangamLastSeen')||'0'),openOrders={};
 key.value=localStorage.getItem('sangamKey')||'';
 function headers(){return{'Content-Type':'application/json','x-dashboard-key':key.value}}
-function show(name){document.querySelectorAll('section').forEach(s=>s.classList.remove('active'));document.getElementById('sec-'+name).classList.add('active');document.querySelectorAll('nav button').forEach(b=>b.classList.remove('active'));document.getElementById('nav-'+name).classList.add('active')}
+function show(n){document.querySelectorAll('section').forEach(s=>s.classList.remove('active'));document.getElementById('sec-'+n).classList.add('active');document.querySelectorAll('aside button').forEach(b=>b.classList.remove('active'));document.getElementById('nav-'+n).classList.add('active')}
 function ist(t){return new Date(t.replace(' ','T')+'Z').toLocaleString('en-IN',{timeZone:'Asia/Kolkata',day:'2-digit',month:'short',hour:'2-digit',minute:'2-digit'})+' IST'}
 function saveKey(){localStorage.setItem('sangamKey',key.value);loadInbox();loadOrders();loadItems()}
-async function loadInbox(){let r=await fetch('/api/inbox',{headers:headers()});if(!r.ok){msg.textContent=' Wrong key';return}msg.textContent=' Unlocked';inboxRows=await r.json();renderInbox()}
-function inboxTab(t){currentInboxTab=t;document.getElementById('tab-messages').classList.toggle('active',t==='messages');document.getElementById('tab-status').classList.toggle('active',t==='status');renderInbox()}
-function renderInbox(){let rows=inboxRows.filter(x=>currentInboxTab==='status'?x.kind==='status':x.kind!=='status');
-inbox.innerHTML=rows.map(x=>'<div class=msg>'+(x.kind==='status'?'':'<label><input type=checkbox class=pick value="'+encodeURIComponent(x.body)+'"> add-on</label> ')+'<span onclick="useMsg(this)" data-body="'+encodeURIComponent(x.body)+'" data-id="'+x.id+'" data-code="'+(x.customer_code||'')+'"><b>'+ist(x.created_at)+'</b> <span class=badge>'+x.kind+'</span>'+(x.customer_code?' <b>'+x.customer_code+'</b> · number ending '+x.sender_last4:'')+'<br>'+x.body.replace(/</g,'&lt;')+'</span>'+(x.kind==='image'||x.kind==='document'?' <button class=act data-id="'+x.id+'" onclick="viewMedia(this)">View photo</button>':'')+(x.kind==='audio'||x.kind==='voice'?' <button class=act data-id="'+x.id+'" onclick="transcribe(this)">Transcribe voice</button>':'')+'</div>').join('')||'Nothing here yet'}
-function useMsg(el){selectedInboxId=el.dataset.id;if(el.dataset.code)customer.value=el.dataset.code;raw.value=decodeURIComponent(el.dataset.body);show('review');parseOrder()}
-function combineSelected(){let parts=[...document.querySelectorAll('.pick:checked')].map(x=>decodeURIComponent(x.value));if(!parts.length){alert('Tick at least one message');return}raw.value=parts.reverse().join(String.fromCharCode(10));show('review');parseOrder()}
+async function loadInbox(){let r=await fetch('/api/inbox',{headers:headers()});if(!r.ok){msg.textContent='Wrong password';return}msg.textContent='Unlocked';inboxRows=await r.json();renderQueue();renderStatus();checkNew()}
+function checkNew(){let fresh=inboxRows.filter(x=>x.kind!=='status'&&x.id>lastSeenId);let b=document.getElementById('newBadge');if(fresh.length){b.style.display='inline';b.textContent=fresh.length;let t=document.getElementById('toast');t.style.display='block';t.textContent='New order message from '+(fresh[0].customer_code||'customer')+' (number ending '+(fresh[0].sender_last4||'')+')';setTimeout(()=>t.style.display='none',8000)}else b.style.display='none'}
+function markSeen(){let max=Math.max(0,...inboxRows.map(x=>x.id));lastSeenId=max;localStorage.setItem('sangamLastSeen',String(max));document.getElementById('newBadge').style.display='none'}
+function renderQueue(){let by={};inboxRows.filter(x=>x.kind!=='status').forEach(x=>{let c=x.customer_code||'Unknown';(by[c]=by[c]||[]).push(x)});
+queue.innerHTML=Object.entries(by).map(([code,rows])=>{let latest=rows[0];let open=openOrders[code];
+return '<div class="card order '+(latest.id>lastSeenId?'new':'')+'"><b>'+code+'</b> <span class=meta>number ending '+(latest.sender_last4||'')+' · '+ist(latest.created_at)+'</span>'+(latest.id>lastSeenId?' <span class=badge>NEW</span>':'')+(open?' <span class=pill>Open order #'+open.id+' · '+open.workflow_status+'</span>':'')+'<p>'+rows.slice(0,4).map(x=>x.body.replace(/</g,'&lt;')).join('<br>')+'</p><button class=act data-code="'+code+'" onclick="openCustomer(this)">Open order</button>'+rows.filter(x=>x.kind==='image'||x.kind==='document').map(x=>'<button class="act ghost" data-id="'+x.id+'" onclick="viewMedia(this)">View photo</button>').join('')+rows.filter(x=>x.kind==='audio'||x.kind==='voice').map(x=>'<button class="act ghost" data-id="'+x.id+'" onclick="transcribe(this)">Transcribe voice</button>').join('')+'</div>'}).join('')||'No customer messages yet'}
+function openCustomer(el){let code=el.dataset.code;let rows=inboxRows.filter(x=>x.customer_code===code&&x.kind!=='status');customer.value=code;selectedInboxId=rows[0]?.id;
+let open=openOrders[code];let note=document.getElementById('openOrderNote');
+if(open&&!['Billed','Delivered','Cancelled'].includes(open.workflow_status))note.textContent='This customer has open order #'+open.id+' ('+open.workflow_status+'). New items will be added to it when you save.';
+else note.textContent='No open order for this customer. This will be a new order.';
+raw.value=rows.filter(x=>x.kind==='text').map(x=>x.body).reverse().join(String.fromCharCode(10));markSeen();show('review');parseOrder()}
+function renderStatus(){statusList.innerHTML=inboxRows.filter(x=>x.kind==='status').map(x=>'<p><b>'+ist(x.created_at)+'</b> '+x.body.replace(/</g,'&lt;')+'</p>').join('')||'No delivery updates yet'}
 async function parseOrder(){let r=await fetch('/api/parse',{method:'POST',headers:headers(),body:JSON.stringify({customer:customer.value,text:raw.value})});lines=await r.json();render()}
-function render(){out.innerHTML='<table><tr><th>Customer wrote</th><th>Item</th><th>Qty</th><th>Unit</th><th>Previous rate</th><th>Billing rate</th><th>Status / question</th></tr>'+lines.map((l,i)=>'<tr class="'+(l.status.includes('Needs')?'warn':'')+'"><td>'+l.customer_text+'</td><td>'+l.item+'</td><td><input value="'+(l.qty??'')+'" onchange="lines['+i+'].qty=parseFloat(this.value);render()"></td><td>'+l.unit+'</td><td>'+(l.previous_rate??'')+'</td><td><input value="'+(l.rate??'')+'" onchange="rateChanged('+i+',this.value)"></td><td>'+l.status+'<br>'+(l.question||'')+'</td></tr>').join('')+'</table>'+billSummary()}
-function billSummary(){let sub=lines.reduce((s,l)=>s+(parseFloat(l.qty)||0)*(parseFloat(l.rate)||0),0);let gst=parseFloat(document.getElementById('gstPct')?.value||18);let tax=sub*gst/100;return '<div class=card><h3>GST bill draft</h3><label>GST % <input id=gstPct type=number value='+gst+' onchange=render()></label><p>Subtotal Rs '+sub.toFixed(2)+'<br>CGST '+(gst/2)+'% Rs '+(tax/2).toFixed(2)+'<br>SGST '+(gst/2)+'% Rs '+(tax/2).toFixed(2)+'<br><b>Grand total Rs '+(sub+tax).toFixed(2)+'</b></p><p>Draft only - confirm GST rate per item in Tally.</p></div>'}
+function render(){out.innerHTML='<table><tr><th>Item</th><th>Qty</th><th>Unit</th><th>Previous rate</th><th>Billing rate</th><th>Status</th></tr>'+lines.map((l,i)=>'<tr class="'+(l.status.includes('Needs')?'warn':'')+'"><td><b>'+l.item+'</b><br><span class=meta>'+l.customer_text+'</span></td><td><input style="width:70px" value="'+(l.qty??'')+'" onchange="lines['+i+'].qty=parseFloat(this.value);render()"></td><td><select onchange="lines['+i+'].unit=this.value">'+['nos','pkt','box','case','bundle','bottle','kg','ream','roll','can'].map(u=>'<option '+(u===l.unit?'selected':'')+'>'+u+'</option>').join('')+'</select></td><td>'+(l.previous_rate??'—')+'</td><td><input style="width:90px" value="'+(l.rate??'')+'" onchange="rateChanged('+i+',this.value)"></td><td>'+l.status+'<br><span class=meta>'+(l.question||'')+'</span></td></tr>').join('')+'</table>'+billSummary()}
+function billSummary(){let sub=lines.reduce((s,l)=>s+(parseFloat(l.qty)||0)*(parseFloat(l.rate)||0),0);let gst=parseFloat(document.getElementById('gstPct')?.value||18);let tax=sub*gst/100;return '<div class=card><h3>GST bill draft</h3><label>GST % <input id=gstPct type=number value='+gst+' onchange=render() style="width:70px"></label><p>Subtotal Rs '+sub.toFixed(2)+' · CGST Rs '+(tax/2).toFixed(2)+' · SGST Rs '+(tax/2).toFixed(2)+'<br><b>Grand total Rs '+(sub+tax).toFixed(2)+'</b></p><p class=meta>Draft only. Confirm GST per item in Tally.</p></div>'}
 function rateChanged(i,v){let n=parseFloat(v),old=lines[i].previous_rate;lines[i].rate=n;lines[i].store_default=false;if(old!=null&&n!==old)lines[i].store_default=confirm('Price changed. Store this updated price as the default for this customer?');render()}
 async function saveOrder(){let r=await fetch('/api/orders',{method:'POST',headers:headers(),body:JSON.stringify({customer:customer.value,text:raw.value,lines})});alert(await r.text());loadOrders()}
-async function sendConfirmation(){if(!selectedInboxId){alert('Click the customer message in Live Inbox first');return}if(!lines.length){alert('Read the order first');return}let nl=String.fromCharCode(10);let summary='Namaste, Sangam Marketing Services received your order:'+nl+lines.map(l=>'- '+l.item+' x '+(l.qty??'?')+' '+l.unit).join(nl)+nl+'Please confirm this is correct.';if(!confirm('Send this exact WhatsApp message?'+nl+nl+summary))return;let r=await fetch('/api/reply',{method:'POST',headers:headers(),body:JSON.stringify({inbox_id:selectedInboxId,text:summary})});alert(await r.text());setTimeout(loadInbox,3000)}
-async function sendTemplate(){if(!selectedInboxId){alert('Click the customer message first');return}let items=lines.map(l=>l.item+' x '+(l.qty??'?')+' '+l.unit).join(', ');if(!confirm('Send approved order_confirmation template with: '+items))return;let r=await fetch('/api/reply-template',{method:'POST',headers:headers(),body:JSON.stringify({inbox_id:selectedInboxId,template:'order_confirmation',params:['Customer',items]})});alert(await r.text());setTimeout(loadInbox,3000)}
-async function addItem(){let r=await fetch('/api/items',{method:'POST',headers:headers(),body:JSON.stringify({name:newName.value,category:newCat.value,subcategory:newSub.value,unit:newUnit.value,aliases:newAliases.value})});alert(await r.text());loadItems()}
-async function loadItems(){let r=await fetch('/api/items',{headers:headers()});if(!r.ok)return;let rows=await r.json();let q=(document.getElementById('search')?.value||'').toLowerCase();rows=rows.filter(x=>!q||(x.name+' '+x.category+' '+x.subcategory).toLowerCase().includes(q));items.innerHTML='<p><b>'+rows.length+' items</b></p>'+rows.map(x=>'<p>'+x.name+' · '+x.category+' / '+x.subcategory+' · '+x.unit+'</p>').join('')}
-async function loadOrders(){let r=await fetch('/api/orders',{headers:headers()});if(!r.ok)return;let o=await r.json();let counts={};o.forEach(x=>counts[x.workflow_status||'New']=(counts[x.workflow_status||'New']||0)+1);
-orders.innerHTML='<p><b>'+Object.entries(counts).map(([k,v])=>k+': '+v).join(' · ')+'</b></p>'+o.map(x=>{let lines=[];try{lines=JSON.parse(x.lines_json||'[]')}catch(e){}let total=lines.reduce((s,l)=>s+(parseFloat(l.qty)||0)*(parseFloat(l.rate)||0),0);
-return '<div class=card><b>Order #'+x.id+'</b> · '+x.customer_code+' · '+ist(x.created_at)+(total?' · Rs '+total.toFixed(2):'')+'<br>'+lines.map(l=>l.item+' x '+(l.qty??'?')+' '+l.unit).join(', ')+'<br><label>Status <select data-id="'+x.id+'" data-field="workflow_status" onchange="setStatus(this)">'+['New','Needs confirmation','Confirmed','Packing','Billed','Delivered','Cancelled'].map(s=>'<option '+(s===(x.workflow_status||'New')?'selected':'')+'>'+s+'</option>').join('')+'</select></label> <label>Payment <select data-id="'+x.id+'" data-field="payment_status" onchange="setStatus(this)">'+['Unpaid','Part paid','Paid'].map(s=>'<option '+(s===(x.payment_status||'Unpaid')?'selected':'')+'>'+s+'</option>').join('')+'</select></label></div>'}).join('')||'No saved orders yet'}
+async function sendConfirmation(){if(!selectedInboxId){alert('Open the customer from New Orders first');return}if(!lines.length){alert('Read the order first');return}let nl=String.fromCharCode(10);let summary='Namaste, Sangam Marketing Services received your order:'+nl+lines.map(l=>'- '+l.item+' x '+(l.qty??'?')+' '+l.unit).join(nl)+nl+'Please confirm this is correct.';if(!confirm('Send this exact WhatsApp message?'+nl+nl+summary))return;let r=await fetch('/api/reply',{method:'POST',headers:headers(),body:JSON.stringify({inbox_id:selectedInboxId,text:summary})});alert(await r.text());setTimeout(loadInbox,3000)}
+async function sendTemplate(){if(!selectedInboxId){alert('Open the customer first');return}let items=lines.map(l=>l.item+' x '+(l.qty??'?')+' '+l.unit).join(', ');if(!confirm('Send approved order_confirmation template with: '+items))return;let r=await fetch('/api/reply-template',{method:'POST',headers:headers(),body:JSON.stringify({inbox_id:selectedInboxId,template:'order_confirmation',params:['Customer',items]})});alert(await r.text());setTimeout(loadInbox,3000)}
 async function viewMedia(el){let r=await fetch('/api/media/'+el.dataset.id,{headers:headers()});if(!r.ok){alert(await r.text());return}let b=await r.blob();window.open(URL.createObjectURL(b),'_blank')}
 async function transcribe(el){el.textContent='Transcribing...';let r=await fetch('/api/transcribe',{method:'POST',headers:headers(),body:JSON.stringify({inbox_id:el.dataset.id})});let d=await r.json().catch(()=>({}));if(!r.ok){alert(d.error||'failed');el.textContent='Transcribe voice';return}raw.value=d.text;show('review');parseOrder()}
 function esc(s){return String(s).replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;')}
 function tallyXml(){if(!lines.length){alert('Read the order first');return}let gst=parseFloat(document.getElementById('gstPct')?.value||18);let sub=lines.reduce((s,l)=>s+(parseFloat(l.qty)||0)*(parseFloat(l.rate)||0),0);let tax=sub*gst/100;let date=new Date().toISOString().slice(0,10).replace(/-/g,'');
 let items=lines.map(l=>{let amt=(parseFloat(l.qty)||0)*(parseFloat(l.rate)||0);return '<ALLINVENTORYENTRIES.LIST><STOCKITEMNAME>'+esc(l.item)+'</STOCKITEMNAME><RATE>'+(l.rate||0)+'/'+esc(l.unit||'nos')+'</RATE><AMOUNT>'+amt.toFixed(2)+'</AMOUNT><ACTUALQTY>'+(l.qty||0)+' '+esc(l.unit||'nos')+'</ACTUALQTY><BILLEDQTY>'+(l.qty||0)+' '+esc(l.unit||'nos')+'</BILLEDQTY></ALLINVENTORYENTRIES.LIST>'}).join('');
 let xml='<?xml version="1.0" encoding="UTF-8"?><ENVELOPE><HEADER><TALLYREQUEST>Import Data</TALLYREQUEST></HEADER><BODY><IMPORTDATA><REQUESTDESC><REPORTNAME>Vouchers</REPORTNAME></REQUESTDESC><REQUESTDATA><TALLYMESSAGE xmlns:UDF="TallyUDF"><VOUCHER VCHTYPE="Sales" ACTION="Create"><DATE>'+date+'</DATE><VOUCHERTYPENAME>Sales</VOUCHERTYPENAME><PARTYLEDGERNAME>'+esc(customer.value)+'</PARTYLEDGERNAME><PERSISTEDVIEW>Invoice Voucher View</PERSISTEDVIEW><ISINVOICE>Yes</ISINVOICE>'+items+'<LEDGERENTRIES.LIST><LEDGERNAME>'+esc(customer.value)+'</LEDGERNAME><ISDEEMEDPOSITIVE>Yes</ISDEEMEDPOSITIVE><AMOUNT>-'+(sub+tax).toFixed(2)+'</AMOUNT></LEDGERENTRIES.LIST><LEDGERENTRIES.LIST><LEDGERNAME>Sales</LEDGERNAME><ISDEEMEDPOSITIVE>No</ISDEEMEDPOSITIVE><AMOUNT>'+sub.toFixed(2)+'</AMOUNT></LEDGERENTRIES.LIST><LEDGERENTRIES.LIST><LEDGERNAME>CGST</LEDGERNAME><ISDEEMEDPOSITIVE>No</ISDEEMEDPOSITIVE><AMOUNT>'+(tax/2).toFixed(2)+'</AMOUNT></LEDGERENTRIES.LIST><LEDGERENTRIES.LIST><LEDGERNAME>SGST</LEDGERNAME><ISDEEMEDPOSITIVE>No</ISDEEMEDPOSITIVE><AMOUNT>'+(tax/2).toFixed(2)+'</AMOUNT></LEDGERENTRIES.LIST></VOUCHER></TALLYMESSAGE></REQUESTDATA></IMPORTDATA></BODY></ENVELOPE>';
-let a=document.createElement('a');a.href=URL.createObjectURL(new Blob([xml],{type:'text/xml'}));a.download='sangam-tally-'+customer.value+'.xml';a.click();alert('Tally XML downloaded. Import in Tally Prime test company first: Gateway > Import > Vouchers. Check party, stock items and GST ledgers match your Tally names.')}
-async function setStatus(el){let body={};body[el.dataset.field]=el.value;await fetch('/api/orders/'+el.dataset.id,{method:'PATCH',headers:headers(),body:JSON.stringify(body)});loadOrders()}
-if(key.value){loadInbox();loadOrders();loadItems()}
+let a=document.createElement('a');a.href=URL.createObjectURL(new Blob([xml],{type:'text/xml'}));a.download='sangam-tally-'+customer.value+'.xml';a.click();alert('Tally XML downloaded. Import in Tally Prime test company first: Gateway, Import, Vouchers.')}
+async function setStatus(el){let body={};body[el.dataset.field]=el.value;let r=await fetch('/api/orders/'+el.dataset.id,{method:'PATCH',headers:headers(),body:JSON.stringify(body)});if(!r.ok)alert('Could not save status');loadOrders()}
+async function addItem(){let r=await fetch('/api/items',{method:'POST',headers:headers(),body:JSON.stringify({name:newName.value,category:newCat.value,subcategory:newSub.value,unit:newUnit.value,aliases:newAliases.value})});alert(await r.text());loadItems()}
+async function loadItems(){let r=await fetch('/api/items',{headers:headers()});if(!r.ok)return;let rows=await r.json();let q=(document.getElementById('search')?.value||'').toLowerCase();rows=rows.filter(x=>!q||(x.name+' '+x.category+' '+x.subcategory).toLowerCase().includes(q));items.innerHTML='<p><b>'+rows.length+' items</b></p>'+rows.map(x=>'<p>'+x.name+' · '+x.category+' / '+x.subcategory+' · '+x.unit+'</p>').join('')}
+async function loadOrders(){let r=await fetch('/api/orders',{headers:headers()});if(!r.ok)return;let o=await r.json();openOrders={};o.forEach(x=>{if(!['Billed','Delivered','Cancelled'].includes(x.workflow_status||'New')&&!openOrders[x.customer_code])openOrders[x.customer_code]=x});
+let counts={};o.forEach(x=>counts[x.workflow_status||'New']=(counts[x.workflow_status||'New']||0)+1);
+orders.innerHTML='<p>'+Object.entries(counts).map(([k,v])=>'<span class=pill>'+k+': '+v+'</span>').join('')+'</p>'+o.map(x=>{let ls=[];try{ls=JSON.parse(x.lines_json||'[]')}catch(e){}let total=ls.reduce((s,l)=>s+(parseFloat(l.qty)||0)*(parseFloat(l.rate)||0),0);
+return '<div class="card order"><b>Order #'+x.id+'</b> · '+x.customer_code+' <span class=meta>'+ist(x.created_at)+'</span>'+(total?' · <b>Rs '+total.toFixed(2)+'</b>':'')+'<p>'+ls.map(l=>l.item+' x '+(l.qty??'?')+' '+l.unit).join(', ')+'</p><label>Status <select data-id="'+x.id+'" data-field="workflow_status" onchange="setStatus(this)">'+['New','Needs confirmation','Confirmed','Packing','Billed','Delivered','Cancelled'].map(s=>'<option '+(s===(x.workflow_status||'New')?'selected':'')+'>'+s+'</option>').join('')+'</select></label> <label>Payment <select data-id="'+x.id+'" data-field="payment_status" onchange="setStatus(this)">'+['Unpaid','Part paid','Paid'].map(s=>'<option '+(s===(x.payment_status||'Unpaid')?'selected':'')+'>'+s+'</option>').join('')+'</select></label></div>'}).join('')||'No saved orders yet';renderQueue()}
+if(key.value){loadInbox();loadOrders();loadItems();setInterval(loadInbox,30000)}
 </script></body></html>`;
+
 
 
 export default {
@@ -239,7 +248,17 @@ export default {
       if (url.pathname === "/api/orders" && request.method === "POST") {
         const data = await request.json();
         const status = data.lines.some(l => String(l.status).includes("Needs")) ? "Needs confirmation" : "Ready to review";
-        const inserted = await env.DB.prepare("INSERT INTO orders(customer_code,raw_text,lines_json,status) VALUES(?,?,?,?)").bind(data.customer, data.text || "", JSON.stringify(data.lines), status).run();
+        let open = null;
+        try { open = await env.DB.prepare("SELECT id,lines_json,workflow_status FROM orders WHERE customer_code=? AND COALESCE(workflow_status,'New') NOT IN ('Billed','Delivered','Cancelled') ORDER BY id DESC LIMIT 1").bind(data.customer).first(); } catch(e) {}
+        let inserted;
+        if (open) {
+          let merged = []; try { merged = JSON.parse(open.lines_json || "[]"); } catch(e) {}
+          for (const l of data.lines) { const ex = merged.find(m => m.item === l.item && m.unit === l.unit); if (ex && ex.qty != null && l.qty != null) ex.qty = Number(ex.qty) + Number(l.qty); else merged.push(l); }
+          await env.DB.prepare("UPDATE orders SET lines_json=?, raw_text=raw_text || ' | ' || ?, status=?, updated_at=CURRENT_TIMESTAMP WHERE id=?").bind(JSON.stringify(merged), data.text || "", status, open.id).run();
+          inserted = { meta: { last_row_id: open.id } };
+        } else {
+          inserted = await env.DB.prepare("INSERT INTO orders(customer_code,raw_text,lines_json,status) VALUES(?,?,?,?)").bind(data.customer, data.text || "", JSON.stringify(data.lines), status).run();
+        }
         for (const l of data.lines) {
           if (l.rate === null || l.rate === undefined || l.rate === "") continue;
           const old = l.previous_rate, store = !!l.store_default;
