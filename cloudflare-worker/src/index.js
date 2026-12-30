@@ -19,9 +19,12 @@ const ALIASES = [
   [/tea\s*cup/i, "Paper Cup - tea", "Confirm size/pack"],
   [/red\s*pen/i, "Red Pen", "Confirm brand/model"],
   [/both\s*cloth/i, "Two cleaning cloth types (from photo)", "Which two cloth types?"],
+  [/stapler/i, "Stapler", "Confirm stapler type/size"],
+  [/notebook|register|long book/i, "Notebook / Register", "Confirm pages and ruling"],
+  [/copier|paper/i, "Copier Paper", "Confirm brand, size, GSM"],
   [/water\s*bottles?/i, "Packaged Drinking Water", "Confirm brand and bottle size"]
 ];
-const UNIT_RE = /(\d+(?:\.\d+)?)\s*(?:x\s*)?(case|cases|box|boxes|pkt|pkts|packet|packets|nos|no|bundle|bundles|bottle|bottles|can|roll|rolls|ream|reams|kg)\b/i;
+const UNIT_RE = /(\d+(?:\.\d+)?)\s*(?:x\s*)?(case|cases|box|boxes|pkt|pkts|packet|packets|nos|no|pieces|piece|pcs|bundle|bundles|bottle|bottles|can|roll|rolls|ream|reams|kg)\b/i;
 
 
 function splitOrderText(text) {
@@ -50,6 +53,21 @@ function splitOrderText(text) {
   return out.filter(Boolean);
 }
 
+
+function extractSpecs(raw) {
+  const low = raw.toLowerCase(); const specs = [];
+  const brand = low.match(/\b(jk|tnpl|century|bilt|paperkraft|kangaro|doms|camlin|classmate|natraj|apsara|reynolds|cello|parker|uniball|pilot|faber[ -]?castell|staedtler|kokuyo|leitz| deli|maped)\b/i);
+  if (brand) specs.push(brand[1].toUpperCase() === "JK" || brand[1].toUpperCase() === "TNPL" ? brand[1].toUpperCase() : brand[1][0].toUpperCase() + brand[1].slice(1));
+  const size = low.match(/\b(a3|a4|a5|legal|foolscap|b5)\b/i); if (size) specs.push(size[1].toUpperCase());
+  const gsm = low.match(/(\d{2,3})\s*gsm/i); if (gsm) specs.push(gsm[1] + " GSM");
+  const pages = low.match(/(\d+)\s*(pages|page|leaves|sheets)\b/i); if (pages && !/copier|paper/.test(low)) specs.push(pages[1] + " pages");
+  const ml = low.match(/(\d+)\s*ml\b/i); if (ml) specs.push(ml[1] + " ml");
+  const model = low.match(/\b(no\.?\s*10|24\/6|26\/6|hd[- ]?\d+|big|small|medium|mini|jumbo|heavy duty)\b/i); if (model) specs.push(model[1]);
+  const colour = low.match(/\b(red|black|blue|green|yellow|white|pink|orange|purple|brown|grey|gray)\b/i); if (colour && !/white\s*bord|whiteboard/.test(low)) specs.push(colour[1]);
+  const ruled = low.match(/\b(ruled|unruled|single line|double line|four line|square|long notebook|spiral|hard ?bound|soft ?bound)\b/i); if (ruled) specs.push(ruled[1]);
+  return [...new Set(specs)].join(" · ");
+}
+
 function parseOrder(text) {
   const lines = [];
   for (const raw0 of splitOrderText(text)) {
@@ -58,13 +76,13 @@ function parseOrder(text) {
     const low = raw.toLowerCase();
     const colours = [...low.matchAll(/(red|black|blue|green)\s*=\s*(\d+(?:\.\d+)?)/g)];
     if (colours.length && /marker|marketer/.test(low)) {
-      for (const [, colour, qty] of colours) lines.push({ customer_text: raw, item: `Whiteboard Marker ${colour[0].toUpperCase()}${colour.slice(1)}`, qty: Number(qty), unit: "nos", status: "Needs confirmation", question: "Confirm brand" });
+      for (const [, colour, qty] of colours) lines.push({ customer_text: raw, item: `Whiteboard Marker`, subcategory: colour, qty: Number(qty), unit: "nos", status: "Needs confirmation", question: "Confirm brand" });
       continue;
     }
-    const m = raw.match(UNIT_RE) || raw.match(/(?:add|send)\s+(\d+(?:\.\d+)?)\b/i);
+    const m = raw.match(/(\d+(?:\.\d+)?)\s*(nos|no|pieces|piece|pcs)\b/i) || raw.match(UNIT_RE) || raw.match(/(?:add|send)\s+(\d+(?:\.\d+)?)\b/i);
     const qty = m ? Number(m[1]) : null;
     let unit = m && m[2] ? m[2].toLowerCase() : (m ? "nos" : "");
-    unit = ({ cases: "case", boxes: "box", pkts: "pkt", packets: "pkt", packet: "pkt", bundles: "bundle", bottles: "bottle", rolls: "roll", reams: "ream", no: "nos" })[unit] || unit;
+    unit = ({ cases: "case", boxes: "box", pkts: "pkt", packets: "pkt", packet: "pkt", bundles: "bundle", bottles: "bottle", rolls: "roll", reams: "ream", no: "nos", pieces: "nos", piece: "nos", pcs: "nos" })[unit] || unit;
     let item = null, question = "";
     for (const [re, standard, q] of ALIASES) if (re.test(raw)) { item = standard; question = q; break; }
     if (item && item.includes("Bisleri")) {
@@ -76,7 +94,7 @@ function parseOrder(text) {
     if (qty === null) { status = "Needs confirmation"; question = `${question} Quantity missing.`.trim(); }
     if (!unit) { status = "Needs confirmation"; question = `${question} Unit missing (case/box/pkt/nos?).`.trim(); }
     if (question) status = "Needs confirmation";
-    lines.push({ customer_text: raw, item, qty, unit, status, question });
+    lines.push({ customer_text: raw, item, subcategory: extractSpecs(raw), qty, unit, status, question });
   }
   return lines;
 }
@@ -118,7 +136,7 @@ async function autoReply(env, message, body) {
     const matched = lines.filter(l => l.item !== "Unmatched item");
     const unmatched = lines.filter(l => l.item === "Unmatched item");
     let text = `Namaste ${cust.label}${cust.branch ? " - " + cust.branch : ""}, Sangam Marketing Services received your order:`;
-    for (const l of matched) text += `\n- ${l.item} x ${l.qty ?? "?"} ${l.unit}`;
+    for (const l of matched) text += `\n- ${l.item}${l.subcategory ? " (" + l.subcategory + ")" : ""} x ${l.qty ?? "?"} ${l.unit}`;
     if (unmatched.length) text += `\n\nWe could not match: ${unmatched.map(l=>l.customer_text).join(", ")}. We will check this item and reply again shortly.`;
     text += "\n\nIs this correct? Please reply YES or tell us any correction.";
     await sendWhatsApp(env, sender, text);

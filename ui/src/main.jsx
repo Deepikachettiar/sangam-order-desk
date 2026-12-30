@@ -120,7 +120,7 @@ function App() {
           {filtered.map(o => { const ls = JSON.parse(o.lines_json || '[]'); return (
             <div className="card" key={o.id} onClick={() => { setLines(ls); setReview({ code: o.customer_code, text: o.raw_text || '', inboxId: o.last_inbox_id }); setTab('review') }}>
               <b>Order #{o.id}</b> · {labels[o.customer_code] || o.customer_code} <span className="pill">{o.workflow_status || 'New'}</span><span className="pill">{o.payment_status || 'Unpaid'}</span>
-              <p>{ls.map(l => `${l.item} x ${l.qty ?? '?'} ${l.unit}`).join(', ')}</p>
+              <p>{ls.map(l => `${l.item}${l.subcategory ? ' (' + l.subcategory + ')' : ''} x ${l.qty ?? '?'} ${l.unit}`).join(', ')}</p>
               <select value={o.workflow_status || 'New'} onClick={e => e.stopPropagation()} onChange={e => setStatus(o.id, 'workflow_status', e.target.value)}>
                 {STATUSES.map(s => <option key={s}>{s}</option>)}</select>
               <select value={o.payment_status || 'Unpaid'} onClick={e => e.stopPropagation()} onChange={e => setStatus(o.id, 'payment_status', e.target.value)}>
@@ -131,10 +131,11 @@ function App() {
           {!review ? <p>Open a customer from New Orders.</p> : <div className="card">
             <b>{labels[review.code] || review.code}</b>
             <p className="meta">{review.open ? `Open order #${review.open.id} (${review.open.workflow_status}) — new items will be added to it.` : 'No open order — this will be a new order.'}</p>
-            <table><thead><tr><th>Item</th><th>Qty</th><th>Unit</th><th>Previous rate</th><th>Billing rate</th><th>Status</th></tr></thead>
+            <table><thead><tr><th>Item</th><th>Subcategory</th><th>Qty</th><th>Unit</th><th>Previous rate</th><th>Billing rate</th><th>Status</th></tr></thead>
             <tbody>{lines.map((l, i) => <tr key={i} className={l.status.includes('Needs') ? 'warn' : ''}>
               <td><b>{l.item}</b><br /><span className="meta">{l.customer_text}</span>
                 {l.item === 'Unmatched item' && <button onClick={() => addUnmatched(l.customer_text)}>Add to catalogue</button>}</td>
+              <td><input value={l.subcategory || ''} placeholder="Brand · size · GSM" onChange={e => { const n = [...lines]; n[i].subcategory = e.target.value; setLines(n) }} /></td>
               <td><input value={l.qty ?? ''} onChange={e => { const n = [...lines]; n[i].qty = parseFloat(e.target.value); setLines(n) }} /></td>
               <td>{l.unit}</td><td>{l.previous_rate ?? '—'}</td>
               <td><input value={l.rate ?? ''} onChange={e => { const n = [...lines]; n[i].rate = parseFloat(e.target.value); setLines(n) }} /></td>
