@@ -198,7 +198,8 @@ export default {
         return Response.json({ sent: true, template: data.template || "order_confirmation" });
       }
       if (url.pathname === "/api/orders" && request.method === "GET") {
-        const { results } = await env.DB.prepare("SELECT id,customer_code,status,created_at FROM orders ORDER BY id DESC LIMIT 50").all();
+        for (const col of ["workflow_status TEXT DEFAULT 'New'","payment_status TEXT DEFAULT 'Unpaid'","updated_at TEXT"]) { try { await env.DB.prepare(`ALTER TABLE orders ADD COLUMN ${col}`).run(); } catch(e) {} }
+        const { results } = await env.DB.prepare("SELECT id,customer_code,status,created_at,workflow_status,payment_status,updated_at,lines_json FROM orders ORDER BY id DESC LIMIT 50").all();
         return Response.json(results);
       }
       if (url.pathname === "/api/orders" && request.method === "POST") {
