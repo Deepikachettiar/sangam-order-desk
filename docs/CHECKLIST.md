@@ -61,9 +61,9 @@
 
 ## 5. Owner workflow
 
-- [ ] Order statuses: draft → clarification → confirmed → checked → packed → out for delivery → billed → done
-- [ ] Human confirmation gate for unclear items
-- [ ] Clarification message draft for customer (human approves before sending)
+- [x] Order statuses in dashboard: New → Needs confirmation → Confirmed → Packing → Billed → Delivered / Cancelled, plus payment Unpaid / Part paid / Paid (live 2026-12-30)
+- [x] Human confirmation gate for unclear items (Needs confirmation flags, human approves sends)
+- [x] Confirmation message draft for customer (exact text shown, human approves before sending; template in Meta review)
 - [ ] Customer confirmation of final order
 - [ ] Usual-item / missing-usual-item reminders
 - [ ] Overdue customer follow-up
