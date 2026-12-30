@@ -58,7 +58,7 @@ function App() {
     const use = fresh.length ? fresh : rows.filter(x => x.kind === 'text').slice(0, 1)
     const text = use.map(x => x.body).reverse().join('\n')
     const r = await fetch(API + '/api/parse', { method: 'POST', headers: headers(), body: JSON.stringify({ customer: code, text }) })
-    setLines(await r.json()); setReview({ code, text, inboxId: use[0]?.id, open: openOrder(code) }); setTab('review')
+    setLines([...new Map((await r.json()).map(l => [l.item + l.subcategory + l.qty + l.unit, l])).values()]); setReview({ code, text, inboxId: use[0]?.id, open: openOrder(code) }); setTab('review')
     lastSeen.current = Math.max(0, ...inbox.map(x => x.id)); localStorage.setItem('sangamLastSeen', String(lastSeen.current))
   }
   async function saveOrder() {
@@ -128,17 +128,17 @@ function App() {
             <div className="card" key={o.id} onClick={() => { setLines(ls); setReview({ code: o.customer_code, text: o.raw_text || '', inboxId: o.last_inbox_id }); setTab('review') }}>
               <b>Order #{o.id}</b> · {labels[o.customer_code] || o.customer_code} <span className="pill">{o.workflow_status || 'New'}</span><span className="pill">{o.payment_status || 'Unpaid'}</span>
               <p>{ls.map(l => `${l.item}${l.subcategory ? ' (' + l.subcategory + ')' : ''} x ${l.qty ?? '?'} ${l.unit}`).join(', ')}</p>
-              <select value={o.workflow_status || 'New'} onClick={e => e.stopPropagation()} onChange={e => setStatus(o.id, 'workflow_status', e.target.value)}>
-                {STATUSES.map(s => <option key={s}>{s}</option>)}</select>
-              <select value={o.payment_status || 'Unpaid'} onClick={e => e.stopPropagation()} onChange={e => setStatus(o.id, 'payment_status', e.target.value)}>
-                {['Unpaid','Part paid','Paid'].map(s => <option key={s}>{s}</option>)}</select>
+              <label>Status <select value={o.workflow_status || 'New'} onClick={e => e.stopPropagation()} onChange={e => setStatus(o.id, 'workflow_status', e.target.value)}>
+                {STATUSES.map(s => <option key={s}>{s}</option>)}</select></label>
+              <label>Payment <select value={o.payment_status || 'Unpaid'} onClick={e => e.stopPropagation()} onChange={e => setStatus(o.id, 'payment_status', e.target.value)}>
+                {['Unpaid','Part paid','Paid'].map(s => <option key={s}>{s}</option>)}</select></label>
             </div>) })}
         </>}
         {tab === 'review' && <><h2>Order Review</h2>
           {!review ? <p>Open a customer from New Orders.</p> : <div className="card">
             <b>{labels[review.code] || review.code}</b>
             <p className="meta">{review.open ? `Open order #${review.open.id} (${review.open.workflow_status}) — new items will be added to it.` : 'No open order — this will be a new order.'}</p>
-            <table><thead><tr><th>Item</th><th>Subcategory</th><th>Qty</th><th>Unit</th><th>Previous rate</th><th>Billing rate</th><th>Status</th></tr></thead>
+            <table><thead><tr><th>Item</th><th>Subcategory</th><th>Qty</th><th>Unit</th><th>Previous rate</th><th>Billing rate</th><th></th><th>Status</th></tr></thead>
             <tbody>{lines.map((l, i) => <tr key={i} className={l.status.includes('Needs') ? 'warn' : ''}>
               <td><b>{l.item}</b><br /><span className="meta">{l.customer_text}</span>
                 {l.item === 'Unmatched item' && <button onClick={() => addUnmatched(l.customer_text)}>Add to catalogue</button>}</td>
@@ -146,7 +146,7 @@ function App() {
               <td><input value={l.qty ?? ''} onChange={e => { const n = [...lines]; n[i].qty = parseFloat(e.target.value); setLines(n) }} /></td>
               <td>{l.unit}</td><td>{l.previous_rate ?? '—'}</td>
               <td><input value={l.rate ?? ''} onBlur={e => { const v = parseFloat(e.target.value); if (l.previous_rate != null && v !== l.previous_rate) { const n = [...lines]; n[i].store_default = confirm('Price changed. Store this updated price as the default for this customer?'); setLines(n) } }} onChange={e => { const n = [...lines]; n[i].rate = parseFloat(e.target.value); setLines(n) }} /></td>
-              <td>{l.status}<br /><span className="meta">{l.question}</span></td></tr>)}</tbody></table>
+              <td><button onClick={() => setLines(lines.filter((_, j) => j !== i))}>Remove</button></td><td>{l.status}<br /><span className="meta">{l.question}</span></td></tr>)}</tbody></table>
             {(() => { const sub = lines.reduce((s,l) => s + (parseFloat(l.qty)||0)*(parseFloat(l.rate)||0), 0); return <p><b>Subtotal Rs {sub.toFixed(2)} · GST 18% Rs {(sub*0.18).toFixed(2)} · Grand total Rs {(sub*1.18).toFixed(2)}</b></p> })()}
             <button onClick={saveOrder}>Save order</button>
             <button onClick={() => { const sub = lines.reduce((s,l) => s + (parseFloat(l.qty)||0)*(parseFloat(l.rate)||0), 0); const tax = sub * 0.18; const items = lines.map(l => '<ALLINVENTORYENTRIES.LIST><STOCKITEMNAME>' + l.item + '</STOCKITEMNAME><RATE>' + (l.rate||0) + '/' + (l.unit||'nos') + '</RATE><AMOUNT>' + ((parseFloat(l.qty)||0)*(parseFloat(l.rate)||0)).toFixed(2) + '</AMOUNT><ACTUALQTY>' + (l.qty||0) + ' ' + (l.unit||'nos') + '</ACTUALQTY><BILLEDQTY>' + (l.qty||0) + ' ' + (l.unit||'nos') + '</BILLEDQTY></ALLINVENTORYENTRIES.LIST>').join(''); const xml = '<?xml version="1.0" encoding="UTF-8"?><ENVELOPE><HEADER><TALLYREQUEST>Import Data</TALLYREQUEST></HEADER><BODY><IMPORTDATA><REQUESTDESC><REPORTNAME>Vouchers</REPORTNAME></REQUESTDESC><REQUESTDATA><TALLYMESSAGE><VOUCHER VCHTYPE="Sales" ACTION="Create"><DATE>' + new Date().toISOString().slice(0,10).replace(/-/g,'') + '</DATE><VOUCHERTYPENAME>Sales</VOUCHERTYPENAME><PARTYLEDGERNAME>' + (labels[review.code] || review.code) + '</PARTYLEDGERNAME><ISINVOICE>Yes</ISINVOICE>' + items + '<LEDGERENTRIES.LIST><LEDGERNAME>' + (labels[review.code] || review.code) + '</LEDGERNAME><ISDEEMEDPOSITIVE>Yes</ISDEEMEDPOSITIVE><AMOUNT>-' + (sub+tax).toFixed(2) + '</AMOUNT></LEDGERENTRIES.LIST><LEDGERENTRIES.LIST><LEDGERNAME>Sales</LEDGERNAME><ISDEEMEDPOSITIVE>No</ISDEEMEDPOSITIVE><AMOUNT>' + sub.toFixed(2) + '</AMOUNT></LEDGERENTRIES.LIST><LEDGERENTRIES.LIST><LEDGERNAME>CGST</LEDGERNAME><ISDEEMEDPOSITIVE>No</ISDEEMEDPOSITIVE><AMOUNT>' + (tax/2).toFixed(2) + '</AMOUNT></LEDGERENTRIES.LIST><LEDGERENTRIES.LIST><LEDGERNAME>SGST</LEDGERNAME><ISDEEMEDPOSITIVE>No</ISDEEMEDPOSITIVE><AMOUNT>' + (tax/2).toFixed(2) + '</AMOUNT></LEDGERENTRIES.LIST></VOUCHER></TALLYMESSAGE></REQUESTDATA></IMPORTDATA></BODY></ENVELOPE>'; const a = document.createElement('a'); a.href = URL.createObjectURL(new Blob([xml], { type: 'text/xml' })); a.download = 'sangam-tally.xml'; a.click() }}>Download Tally XML</button>
@@ -158,9 +158,9 @@ function App() {
           {items.filter(x => (x.name + x.category + (x.subcategory||'')).toLowerCase().includes(search.toLowerCase())).slice(0, 200).map((x, i) =>
             <div className="card" key={i}><b>{x.name}</b> <span className="meta">{x.category} / {x.subcategory} · {x.unit}</span></div>)}</>}
         {tab === 'status' && <><h2>Delivery Status</h2>
-          {inbox.filter(x => x.kind === 'status').map(x => <p key={x.id}>{x.body}</p>)}</>}
+          {inbox.filter(x => x.kind === 'status').slice(0, 30).map(x => <div className="card" key={x.id}><b>{x.body.replace('[delivery ','').replace(']','')}</b> <span className="meta">{labels[x.customer_code] || x.customer_code} · {new Date(x.created_at + 'Z').toLocaleString('en-IN', { timeZone: 'Asia/Kolkata' })}</span></div>)}</>}
       </main>
-      {toast && <div className="toast">{toast}</div>}
+      {toast && <div className="toast" onClick={() => setToast('')}>{toast} ✕</div>}
     </div>
   )
 }

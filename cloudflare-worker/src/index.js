@@ -72,7 +72,7 @@ function parseOrder(text) {
   const lines = [];
   for (const raw0 of splitOrderText(text)) {
     const raw = raw0.trim().replace(/^[-•\s]+/, "");
-    if (!raw || /^test order/i.test(raw) || /^hi+\.?$/i.test(raw)) continue;
+    if (!raw || /^test order/i.test(raw) || /^hi+\.?$/i.test(raw) || /^(company name|branch|name|my name)\s*:/i.test(raw)) continue;
     const low = raw.toLowerCase();
     const colours = [...low.matchAll(/(red|black|blue|green)\s*=\s*(\d+(?:\.\d+)?)/g)];
     if (colours.length && /marker|marketer/.test(low)) {
@@ -105,7 +105,7 @@ async function parseOrderAI(env, text) {
   const fallback = parseOrder(text);
   if (!env.AI || !text) return fallback;
   try {
-    const prompt = `You read wholesale office-supplies orders sent on WhatsApp in India. Split the message into order lines. Ignore greetings and filler. For each line return item (standard product name), subcategory (brand, size like A4/A3, GSM, pages, colour, type - joined with " \u00b7 ", empty if none), qty (number or null), unit (nos/pkt/box/case/bundle/bottle/kg/ream/roll/can or empty), question (what staff must confirm, empty if clear). "200 pages 10 nos" means subcategory 200 pages, qty 10 nos. "5 pieces" means qty 5 nos. Reply ONLY with a JSON array, no other text. Message: ${JSON.stringify(text)}`;
+    const prompt = `You read wholesale office-supplies orders sent on WhatsApp in India. Split the message into order lines. Ignore greetings, filler, and identity lines like company name/branch/person name. For each line return item (standard product name), subcategory (brand, size like A4/A3, GSM, pages, colour, type - joined with " \u00b7 ", empty if none), qty (number or null), unit (nos/pkt/box/case/bundle/bottle/kg/ream/roll/can or empty), question (what staff must confirm, empty if clear). "200 pages 10 nos" means subcategory 200 pages, qty 10 nos. "5 pieces" means qty 5 nos. Reply ONLY with a JSON array, no other text. Message: ${JSON.stringify(text)}`;
     const out = await env.AI.run("@cf/meta/llama-3.1-8b-instruct", { messages: [{ role: "user", content: prompt }], max_tokens: 800 });
     const raw = typeof out === "string" ? out : (out.response || "");
     const match = raw.match(/\[[\s\S]*\]/); if (!match) return fallback;
