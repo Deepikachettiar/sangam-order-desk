@@ -23,9 +23,36 @@ const ALIASES = [
 ];
 const UNIT_RE = /(\d+(?:\.\d+)?)\s*(?:x\s*)?(case|cases|box|boxes|pkt|pkts|packet|packets|nos|no|bundle|bundles|bottle|bottles|can|roll|rolls|ream|reams|kg)\b/i;
 
+
+function splitOrderText(text) {
+  let t = String(text || "");
+  const nums = {one:1,two:2,three:3,four:4,five:5,six:6,seven:7,eight:8,nine:9,ten:10,eleven:11,twelve:12,fifteen:15,twenty:20,thirty:30,forty:40,fifty:50,hundred:100};
+  t = t.replace(/\b(one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|fifteen|twenty|thirty|forty|fifty|hundred)\b/gi, m => nums[m.toLowerCase()]);
+  t = t.replace(/\b(please|kindly|send|add|also|need|want|order|namaste|hello|hi)\b/gi, " ");
+  // split on commas, 'and', 'then', full stops
+  let parts = t.split(/[,;\n.]+|\band\b|\bthen\b/i).map(s=>s.trim()).filter(Boolean);
+  // further split a part containing two quantity+unit groups
+  const out = [];
+  for (const part of parts) {
+    const hits = [...part.matchAll(/(\d+(?:\.\d+)?)\s*(case|cases|box|boxes|pkt|pkts|packet|packets|nos|bundle|bundles|bottle|bottles|can|roll|rolls|ream|reams|kg)\b/gi)];
+    if (hits.length > 1) {
+      let start = 0;
+      for (let i=1;i<hits.length;i++) {
+        // item name for next chunk usually precedes its quantity; split midway heuristic: at last word boundary before quantity after previous unit
+        const prevEnd = hits[i-1].index + hits[i-1][0].length;
+        const between = part.slice(prevEnd, hits[i].index).trim();
+        const cut = prevEnd + part.slice(prevEnd).indexOf(between);
+        out.push(part.slice(start, cut).trim()); start = cut;
+      }
+      out.push(part.slice(start).trim());
+    } else out.push(part);
+  }
+  return out.filter(Boolean);
+}
+
 function parseOrder(text) {
   const lines = [];
-  for (const raw0 of String(text || "").split(/[\n;]+/)) {
+  for (const raw0 of splitOrderText(text)) {
     const raw = raw0.trim().replace(/^[-•\s]+/, "");
     if (!raw || /^test order/i.test(raw) || /^hi+\.?$/i.test(raw)) continue;
     const low = raw.toLowerCase();
@@ -99,7 +126,7 @@ input{padding:7px}.warn{background:#fff2cc}button.act{background:#2e75b6;color:w
 <label>Customer code <input id=customer value=CUST-001></label>
 <textarea id=raw placeholder="Click a customer message in Live Inbox, or paste an order here"></textarea><br>
 <button class=act onclick="parseOrder()">Read order</button><button class=act onclick="saveOrder()">Save order</button>
-<button class=act onclick="window.print()">Print bill draft</button><button class=act onclick="sendConfirmation()">Send confirmation on WhatsApp</button><button class=act onclick="sendTemplate()">Send template (outside 24h)</button>
+<button class=act onclick="window.print()">Print bill draft</button><button class=act onclick="tallyXml()">Download Tally XML</button><button class=act onclick="sendConfirmation()">Send confirmation on WhatsApp</button><button class=act onclick="sendTemplate()">Send template (outside 24h)</button>
 <div id=out></div></div></section>
 
 <section id=sec-catalogue><div class=card><h2>Catalogue & Add New Item</h2>
@@ -139,6 +166,11 @@ orders.innerHTML='<p><b>'+Object.entries(counts).map(([k,v])=>k+': '+v).join(' �
 return '<div class=card><b>Order #'+x.id+'</b> · '+x.customer_code+' · '+ist(x.created_at)+(total?' · Rs '+total.toFixed(2):'')+'<br>'+lines.map(l=>l.item+' x '+(l.qty??'?')+' '+l.unit).join(', ')+'<br><label>Status <select data-id="'+x.id+'" data-field="workflow_status" onchange="setStatus(this)">'+['New','Needs confirmation','Confirmed','Packing','Billed','Delivered','Cancelled'].map(s=>'<option '+(s===(x.workflow_status||'New')?'selected':'')+'>'+s+'</option>').join('')+'</select></label> <label>Payment <select data-id="'+x.id+'" data-field="payment_status" onchange="setStatus(this)">'+['Unpaid','Part paid','Paid'].map(s=>'<option '+(s===(x.payment_status||'Unpaid')?'selected':'')+'>'+s+'</option>').join('')+'</select></label></div>'}).join('')||'No saved orders yet'}
 async function viewMedia(el){let r=await fetch('/api/media/'+el.dataset.id,{headers:headers()});if(!r.ok){alert(await r.text());return}let b=await r.blob();window.open(URL.createObjectURL(b),'_blank')}
 async function transcribe(el){el.textContent='Transcribing...';let r=await fetch('/api/transcribe',{method:'POST',headers:headers(),body:JSON.stringify({inbox_id:el.dataset.id})});let d=await r.json().catch(()=>({}));if(!r.ok){alert(d.error||'failed');el.textContent='Transcribe voice';return}raw.value=d.text;show('review');parseOrder()}
+function esc(s){return String(s).replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;')}
+function tallyXml(){if(!lines.length){alert('Read the order first');return}let gst=parseFloat(document.getElementById('gstPct')?.value||18);let sub=lines.reduce((s,l)=>s+(parseFloat(l.qty)||0)*(parseFloat(l.rate)||0),0);let tax=sub*gst/100;let date=new Date().toISOString().slice(0,10).replace(/-/g,'');
+let items=lines.map(l=>{let amt=(parseFloat(l.qty)||0)*(parseFloat(l.rate)||0);return '<ALLINVENTORYENTRIES.LIST><STOCKITEMNAME>'+esc(l.item)+'</STOCKITEMNAME><RATE>'+(l.rate||0)+'/'+esc(l.unit||'nos')+'</RATE><AMOUNT>'+amt.toFixed(2)+'</AMOUNT><ACTUALQTY>'+(l.qty||0)+' '+esc(l.unit||'nos')+'</ACTUALQTY><BILLEDQTY>'+(l.qty||0)+' '+esc(l.unit||'nos')+'</BILLEDQTY></ALLINVENTORYENTRIES.LIST>'}).join('');
+let xml='<?xml version="1.0" encoding="UTF-8"?><ENVELOPE><HEADER><TALLYREQUEST>Import Data</TALLYREQUEST></HEADER><BODY><IMPORTDATA><REQUESTDESC><REPORTNAME>Vouchers</REPORTNAME></REQUESTDESC><REQUESTDATA><TALLYMESSAGE xmlns:UDF="TallyUDF"><VOUCHER VCHTYPE="Sales" ACTION="Create"><DATE>'+date+'</DATE><VOUCHERTYPENAME>Sales</VOUCHERTYPENAME><PARTYLEDGERNAME>'+esc(customer.value)+'</PARTYLEDGERNAME><PERSISTEDVIEW>Invoice Voucher View</PERSISTEDVIEW><ISINVOICE>Yes</ISINVOICE>'+items+'<LEDGERENTRIES.LIST><LEDGERNAME>'+esc(customer.value)+'</LEDGERNAME><ISDEEMEDPOSITIVE>Yes</ISDEEMEDPOSITIVE><AMOUNT>-'+(sub+tax).toFixed(2)+'</AMOUNT></LEDGERENTRIES.LIST><LEDGERENTRIES.LIST><LEDGERNAME>Sales</LEDGERNAME><ISDEEMEDPOSITIVE>No</ISDEEMEDPOSITIVE><AMOUNT>'+sub.toFixed(2)+'</AMOUNT></LEDGERENTRIES.LIST><LEDGERENTRIES.LIST><LEDGERNAME>CGST</LEDGERNAME><ISDEEMEDPOSITIVE>No</ISDEEMEDPOSITIVE><AMOUNT>'+(tax/2).toFixed(2)+'</AMOUNT></LEDGERENTRIES.LIST><LEDGERENTRIES.LIST><LEDGERNAME>SGST</LEDGERNAME><ISDEEMEDPOSITIVE>No</ISDEEMEDPOSITIVE><AMOUNT>'+(tax/2).toFixed(2)+'</AMOUNT></LEDGERENTRIES.LIST></VOUCHER></TALLYMESSAGE></REQUESTDATA></IMPORTDATA></BODY></ENVELOPE>';
+let a=document.createElement('a');a.href=URL.createObjectURL(new Blob([xml],{type:'text/xml'}));a.download='sangam-tally-'+customer.value+'.xml';a.click();alert('Tally XML downloaded. Import in Tally Prime test company first: Gateway > Import > Vouchers. Check party, stock items and GST ledgers match your Tally names.')}
 async function setStatus(el){let body={};body[el.dataset.field]=el.value;await fetch('/api/orders/'+el.dataset.id,{method:'PATCH',headers:headers(),body:JSON.stringify(body)});loadOrders()}
 if(key.value){loadInbox();loadOrders();loadItems()}
 </script></body></html>`;
@@ -245,7 +277,9 @@ export default {
         if (url.pathname === "/api/transcribe") {
           if (!env.AI) return Response.json({error:"AI transcription not enabled yet"},{status:503});
           const buf = await fileRes.arrayBuffer();
-          const out = await env.AI.run("@cf/openai/whisper", {audio:[...new Uint8Array(buf)]});
+          let out;
+          try { let bin=""; const bytes=new Uint8Array(buf); for (let i=0;i<bytes.length;i+=8192) bin += String.fromCharCode(...bytes.subarray(i,i+8192)); out = await env.AI.run("@cf/openai/whisper-large-v3-turbo", {audio: btoa(bin)}); }
+          catch(e) { out = await env.AI.run("@cf/openai/whisper", {audio:[...new Uint8Array(buf)]}); }
           return Response.json({text: out.text || ""});
         }
         return new Response(fileRes.body, {headers:{"Content-Type": meta.mime_type || fileRes.headers.get("content-type") || "application/octet-stream"}});
