@@ -8,6 +8,7 @@ const STATUSES = ['New','Needs confirmation','Confirmed','Packing','Billed','Del
 function App() {
   const [key, setKey] = useState(localStorage.getItem('sangamKey') || '')
   const [loggedIn, setLoggedIn] = useState(false)
+  const [loading, setLoading] = useState(!!localStorage.getItem('sangamKey'))
   const [tab, setTab] = useState('queue')
   const [inbox, setInbox] = useState([])
   const [orders, setOrders] = useState([])
@@ -33,8 +34,8 @@ function App() {
       fetch(API + '/api/inbox', { headers: headers() }),
       fetch(API + '/api/orders', { headers: headers() })
     ])
-    if (!a.ok) { setToast('Wrong password'); return false }
-    const rows = await a.json(); setInbox(rows); setOrders(await b.json()); setLoggedIn(true); fetch(API + '/api/items', { headers: headers() }).then(r => r.json()).then(setItems).catch(() => {})
+    if (!a.ok) { setLoading(false); setToast('Wrong password'); return false }
+    setLoading(false); const rows = await a.json(); setInbox(rows); setOrders(await b.json()); setLoggedIn(true); fetch(API + '/api/items', { headers: headers() }).then(r => r.json()).then(setItems).catch(() => {})
     const fresh = rows.filter(x => x.kind !== 'status' && x.id > lastSeen.current)
     if (fresh.length && loggedIn) {
       setToast('New order from ' + (labels[fresh[0].customer_code] || fresh[0].customer_code))
@@ -84,6 +85,7 @@ function App() {
     alert(r.ok ? 'Added to catalogue: ' + name : 'Could not add')
   }
 
+  if (loading) return (<div className="login"><div><h1>Sangam Order Desk</h1><p>Loading your orders…</p></div></div>)
   if (!loggedIn) return (
     <div className="login"><form onSubmit={login}>
       <h1>Sangam Order Desk</h1><p>Login to see customer orders</p>
@@ -121,7 +123,7 @@ function App() {
               {!labels[code] && <div className="clarify"><b>New customer — clarify first</b>
                 <input id={'co-' + code} placeholder="Company name" /><input id={'br-' + code} placeholder="Branch" />
                 <button onClick={() => saveCompany(code)}>Save company</button></div>}
-              <p>{rows.slice(0, 4).map(x => x.body.split('\n').filter(l => !/^(company name|branch|name)\s*:/i.test(l.trim())).join('\n')).join('\n')}</p>
+              <p>{rows.slice(0, 4).map(x => x.body.split('\n').filter(l => !/^(company name|branch|name)\s*:/i.test(l.trim())).join('\n')).join('\n').split('\n').filter((l,i,a) => a.indexOf(l) === i).join('\n')}</p>
               <p className="meta">{new Date(rows[0].created_at + 'Z').toLocaleString('en-IN', { timeZone: 'Asia/Kolkata' })}</p>
               {rows.filter(x => x.kind === 'image' || x.kind === 'document').map(x =>
                 <button key={x.id} onClick={async () => { const r = await fetch(API + '/api/media/' + x.id, { headers: headers() }); window.open(URL.createObjectURL(await r.blob()), '_blank') }}>View photo</button>)}
