@@ -1,5 +1,5 @@
 const ALIASES = [
-  [/chettiar\s*tissue/i, "Toilet Tissue Roll", ""],
+  [/chettiar\s*tissue/i, "Chettiar Tissue Roll", ""],
   [/c\s*fold\s*tissue\s*chettiar|chettiar.*c\s*fold/i, "C Fold Tissue Chettiars", ""],
   [/mo[bp]\s*refill|dry\s*mop\s*refill/i, "Mop Refill", ""],
   [/toilet\s*tissue/i, "Toilet Tissue Roll", ""],
@@ -119,7 +119,7 @@ async function parseOrderAI(env, text) {
     return rows.map((r,idx) => {
       const seg = segs[idx] || segs.find(s=>String(r.item||"").toLowerCase().split(/\s+/).some(w=>w.length>3&&s.toLowerCase().includes(w))) || String(r.item||"");
       let item = String(r.item || "Unmatched item"), sub = String(r.subcategory || ""), q = String(r.question || "");
-      if (/chettiar\s*tissue/i.test(seg)) { item="Toilet Tissue Roll"; sub="Chettiar"; q=""; }
+      if (/chettiar\s*tissue/i.test(seg)) { item="Chettiar Tissue Roll"; sub=""; q=""; }
       if (/mo[bp]\s*refill/i.test(seg)) { item="Mop Refill"; q=""; }
       return { customer_text: seg, item, subcategory: sub,
       qty: r.qty == null ? null : Number(r.qty), unit: String(r.unit || ""),
@@ -434,7 +434,7 @@ export default {
           if (!hit) { const words = l.customer_text.toLowerCase().replace(/[^a-z ]/g, " ").split(/\s+/).filter(w => w.length > 2 && !["pkt","box","case","nos","please","send","add"].includes(w)); let best = 0; for (const c of custom.results || []) { const score = words.filter(w => c.name.toLowerCase().includes(w.replace(/s$/, ""))).length; if (score > best) { best = score; hit = c; } } if (!best) hit = null; }
           if (hit) { l.item = hit.name; l.question = "Matched from catalogue - confirm exact variant"; }
         }
-        for(const l of lines){ if(/chettiar\s*tissue/i.test(l.customer_text)){l.item="Toilet Tissue Roll";l.subcategory="Chettiar";l.question="";l.status="Ready to review";} if(/mo[bp]\s*refill/i.test(l.customer_text)){l.item="Mop Refill";l.question="";l.status="Ready to review";} }
+        for(const l of lines){ if(/chettiar\s*tissue/i.test(l.customer_text)){l.item="Chettiar Tissue Roll";l.subcategory="";l.question="";l.status="Ready to review";} if(/mo[bp]\s*refill/i.test(l.customer_text)){l.item="Mop Refill";l.question="";l.status="Ready to review";} }
         const cleanLines = lines.filter(l=>!/^(a\s+)?new$/i.test(String(l.customer_text).trim()));
         lines.length=0; lines.push(...cleanLines);
         await fillRememberedBrands(env, data.customer || "", lines); addPackInfo(lines);
