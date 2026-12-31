@@ -116,12 +116,13 @@ async function parseOrderAI(env, text) {
       qty: r.qty == null ? null : Number(r.qty), unit: String(r.unit || ""),
       status: r.question ? "Needs confirmation" : "Ready to review", question: String(r.question || "")
     }));
-  } catch(e) { return fallback; }
+  } catch(e) { await sysEvent(env,"warn","ai_parse_fallback","AI order parsing failed; rule parser used"); return fallback; }
 }
 
 async function sendWhatsApp(env, to, text) {
   if (!env.WHATSAPP_TOKEN || !env.WHATSAPP_PHONE_ID || !to) return false;
   const res = await fetch(`https://graph.facebook.com/v21.0/${env.WHATSAPP_PHONE_ID}/messages`, { method: "POST", headers: { "Authorization": `Bearer ${env.WHATSAPP_TOKEN}`, "Content-Type": "application/json" }, body: JSON.stringify({ messaging_product: "whatsapp", to, type: "text", text: { body: text.slice(0, 4000) } }) });
+  if (!res.ok) await sysEvent(env,"error","whatsapp_send_failed","Automated WhatsApp send failed with status "+res.status);
   return res.ok;
 }
 async function autoReply(env, message, body) {
@@ -159,7 +160,7 @@ async function autoReply(env, message, body) {
     if (unmatched.length) text += `\n\nWe could not match: ${unmatched.map(l=>l.customer_text).join(", ")}. We will check this item and reply again shortly.`;
     text += "\n\nIs this correct? Please reply YES or tell us any correction.";
     await sendWhatsApp(env, sender, text);
-  } catch(e) {}
+  } catch(e) { await sysEvent(env,"error","auto_reply_failed","Automated reply failed: "+String(e&&e.message||e).slice(0,200)); }
 }
 
 async function ensureTables(env) {
@@ -169,11 +170,48 @@ async function ensureTables(env) {
     env.DB.prepare("CREATE TABLE IF NOT EXISTS rate_history (id INTEGER PRIMARY KEY AUTOINCREMENT, customer_code TEXT, item TEXT, unit TEXT, old_rate REAL, new_rate REAL, stored_as_default INTEGER, created_at TEXT DEFAULT CURRENT_TIMESTAMP)"),
     env.DB.prepare("CREATE TABLE IF NOT EXISTS catalogue_items (id INTEGER PRIMARY KEY AUTOINCREMENT, name TEXT UNIQUE, category TEXT, subcategory TEXT, unit TEXT, aliases TEXT, created_at TEXT DEFAULT CURRENT_TIMESTAMP)"),
     env.DB.prepare("CREATE TABLE IF NOT EXISTS sender_codes (sender TEXT PRIMARY KEY, code TEXT UNIQUE, created_at TEXT DEFAULT CURRENT_TIMESTAMP)"),
-    env.DB.prepare("CREATE TABLE IF NOT EXISTS orders (id INTEGER PRIMARY KEY AUTOINCREMENT, customer_code TEXT, raw_text TEXT, lines_json TEXT, status TEXT, created_at TEXT DEFAULT CURRENT_TIMESTAMP)")
+    env.DB.prepare("CREATE TABLE IF NOT EXISTS orders (id INTEGER PRIMARY KEY AUTOINCREMENT, customer_code TEXT, raw_text TEXT, lines_json TEXT, status TEXT, created_at TEXT DEFAULT CURRENT_TIMESTAMP)"),
+    env.DB.prepare("CREATE TABLE IF NOT EXISTS audit_log (id INTEGER PRIMARY KEY AUTOINCREMENT, action TEXT, entity TEXT, entity_id TEXT, customer_code TEXT, details TEXT, created_at TEXT DEFAULT CURRENT_TIMESTAMP)"),
+    env.DB.prepare("CREATE TABLE IF NOT EXISTS system_events (id INTEGER PRIMARY KEY AUTOINCREMENT, level TEXT, kind TEXT, message TEXT, created_at TEXT DEFAULT CURRENT_TIMESTAMP)")
   ]);
 }
-function authorised(request, env) {
-  return env.DASHBOARD_KEY && request.headers.get("x-dashboard-key") === env.DASHBOARD_KEY;
+async function audit(env, action, entity, entityId, customerCode, details) {
+  try { await env.DB.prepare("INSERT INTO audit_log(action,entity,entity_id,customer_code,details) VALUES(?,?,?,?,?)").bind(action, entity||"", String(entityId??""), customerCode||"", String(details||"").slice(0,500)).run(); } catch(e) {}
+}
+async function sysEvent(env, level, kind, message) {
+  try { await ensureTables(env); await env.DB.prepare("INSERT INTO system_events(level,kind,message) VALUES(?,?,?)").bind(level, kind, String(message||"").slice(0,500)).run(); } catch(e) {}
+}
+function timingSafeEqual(a, b) {
+  a = String(a||""); b = String(b||""); if (a.length !== b.length) return false;
+  let diff = 0; for (let i=0;i<a.length;i++) diff |= a.charCodeAt(i) ^ b.charCodeAt(i); return diff === 0;
+}
+async function hmacHex(secret, data) {
+  const key = await crypto.subtle.importKey("raw", new TextEncoder().encode(secret), {name:"HMAC",hash:"SHA-256"}, false, ["sign"]);
+  const sig = await crypto.subtle.sign("HMAC", key, new TextEncoder().encode(data));
+  return [...new Uint8Array(sig)].map(x=>x.toString(16).padStart(2,"0")).join("");
+}
+const SESSION_HOURS = 12;
+async function makeSession(env) {
+  const exp = Math.floor(Date.now()/1000) + SESSION_HOURS*3600;
+  return { token: exp + "." + await hmacHex(env.DASHBOARD_KEY, "sangam-session:"+exp), expires_at: new Date(exp*1000).toISOString(), session_hours: SESSION_HOURS };
+}
+async function verifySession(env, token) {
+  const [exp, sig] = String(token||"").split(".");
+  if (!exp || !sig || Number(exp) < Math.floor(Date.now()/1000)) return false;
+  return timingSafeEqual(sig, await hmacHex(env.DASHBOARD_KEY, "sangam-session:"+exp));
+}
+async function authorised(request, env) {
+  if (!env.DASHBOARD_KEY) return false;
+  if (timingSafeEqual(request.headers.get("x-dashboard-key"), env.DASHBOARD_KEY)) return true;
+  const auth = request.headers.get("authorization") || "";
+  return auth.startsWith("Bearer ") && await verifySession(env, auth.slice(7));
+}
+async function verifyMetaSignature(request, env, rawBody) {
+  if (!env.META_APP_SECRET) return "not_configured";
+  const header = request.headers.get("x-hub-signature-256") || "";
+  if (!header.startsWith("sha256=")) return "invalid";
+  const expected = await hmacHex(env.META_APP_SECRET, rawBody);
+  return timingSafeEqual(header.slice(7), expected) ? "valid" : "invalid";
 }
 
 const DASHBOARD = `<!doctype html><html><head><meta charset=utf-8><meta name=viewport content="width=device-width,initial-scale=1"><title>Sangam Order Desk</title><style>
@@ -280,20 +318,51 @@ if(key.value)saveKey()
 
 
 
-const CORS={"Access-Control-Allow-Origin":"*","Access-Control-Allow-Headers":"content-type,x-dashboard-key","Access-Control-Allow-Methods":"GET,POST,PATCH,OPTIONS"};
+const CORS={"Access-Control-Allow-Origin":"*","Access-Control-Allow-Headers":"content-type,x-dashboard-key,authorization","Access-Control-Allow-Methods":"GET,POST,PATCH,OPTIONS"};
 function jsonCors(data,init={}){return Response.json(data,{...init,headers:{...(init.headers||{}),...CORS}})}
 export default {
   async fetch(request, env) {
     const url = new URL(request.url);
     if (request.method === "OPTIONS") return new Response(null,{headers:CORS});
-    if (url.pathname === "/health") return Response.json({ status: "ok", service: "Sangam Order Desk" });
+    if (url.pathname === "/health") return Response.json({ status: "ok", service: "Sangam Order Desk", version: "2026-12-31-hardening", webhook_signature_configured: !!env.META_APP_SECRET, whatsapp_sending_configured: !!(env.WHATSAPP_TOKEN && env.WHATSAPP_PHONE_ID), ai_configured: !!env.AI, session_hours: SESSION_HOURS });
     if (url.pathname === "/" || url.pathname === "/website") return new Response("<!doctype html>\n<html lang=\"en\"><head><meta charset=\"utf-8\"><meta name=\"viewport\" content=\"width=device-width,initial-scale=1\">\n<title>Sangam Marketing Services | Office Supplies Wholesale Bengaluru</title>\n<meta name=\"description\" content=\"Sangam Marketing Services supplies office stationery, computer consumables, housekeeping, packing and pantry materials to businesses in Bengaluru.\">\n<style>body{font-family:Arial,sans-serif;margin:0;color:#17365d;line-height:1.6}header,main,footer{max-width:900px;margin:auto;padding:32px 20px}h1{font-size:42px;margin:8px 0}.tag{color:#3f69af;font-weight:bold}.grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(220px,1fr));gap:16px}.card{border:1px solid #d9eaf7;border-radius:14px;padding:18px}footer{background:#f4f8fc;max-width:none}footer div{max-width:900px;margin:auto}.todo{background:#fff2cc;padding:12px;border-radius:10px}</style></head>\n<body><header><p class=\"tag\">The Stationery World</p><h1>Sangam Marketing Services</h1><p>Wholesale supplier of office stationery, computer consumables, housekeeping, packing and pantry materials for businesses in Bengaluru.</p><p><strong>Original \u00b7 Honest \u00b7 Prompt Service</strong></p></header>\n<main><h2>What we supply</h2><div class=\"grid\">\n<section class=\"card\"><h3>Office Stationery</h3><p>Copier paper, pens, markers, files, folders, tapes, registers and desk essentials.</p></section>\n<section class=\"card\"><h3>Computer Consumables</h3><p>Toner, cartridges, storage media and computer accessories.</p></section>\n<section class=\"card\"><h3>Housekeeping</h3><p>Tissues, cleaning chemicals, cloths, mops, bins and hygiene supplies.</p></section>\n<section class=\"card\"><h3>Pantry</h3><p>Tea, coffee, packaged drinking water, biscuits, cups and pantry essentials.</p></section>\n<section class=\"card\"><h3>Packing Materials</h3><p>Wrap, covers, strapping and packing tools.</p></section>\n<section class=\"card\"><h3>Own Brands</h3><p>Quality products supplied through Sangam at optimised cost.</p></section></div>\n<h2>Contact</h2><p>Phone: <a href=\"tel:+919341236418\">+91 93412 36418</a></p><p class=\"todo\">Public business address and email to be copied from Meta before publishing, as approved by Deepika. WhatsApp ordering number is different and will be added after WhatsApp setup.</p></main>\n<footer><div><strong>Sangam Marketing Services</strong><br>Bengaluru, Karnataka, India</div></footer></body></html>\n", { headers: { "content-type": "text/html; charset=utf-8" } });
     if (url.pathname === "/privacy") return new Response(`<!doctype html><title>Sangam Order Desk Privacy Policy</title><main style="font-family:Arial;max-width:760px;margin:40px auto;line-height:1.6"><h1>Sangam Order Desk Privacy Policy</h1><p>Effective 27 December 2026.</p><p>Sangam Marketing Services uses Sangam Order Desk to receive and process WhatsApp order messages sent to Sangam, including message content, sender phone number/profile details provided by WhatsApp, order details and billing/rate history needed to fulfil orders and payment follow-up.</p><p>Data is used only to process orders, clarify items, prepare bills, provide service and meet legal/accounting duties. Data is not sold. Access is limited to authorised Sangam personnel and service providers needed to operate messaging/hosting.</p><p>Data is retained while needed for orders, accounts and legal records, then deleted or anonymised where practical. Customers may contact Sangam Marketing Services on +91 93412 36418 to request access, correction or deletion subject to legal/accounting retention.</p></main>`, { headers: { "content-type": "text/html; charset=utf-8" } });
     if (url.pathname === "/" || url.pathname === "/dashboard") return new Response(DASHBOARD, { headers: { "content-type": "text/html; charset=utf-8" } });
 
+    if (url.pathname === "/api/session" && request.method === "POST") {
+      const data = await request.json().catch(()=>({}));
+      if (!env.DASHBOARD_KEY || !timingSafeEqual(data.key, env.DASHBOARD_KEY)) { await sysEvent(env,"warn","login_failed","Dashboard login failed"); return jsonCors({ error: "unauthorised" }, { status: 401 }); }
+      await ensureTables(env); await audit(env,"login","dashboard","","","Session started ("+SESSION_HOURS+"h)");
+      return jsonCors(await makeSession(env));
+    }
     if (url.pathname.startsWith("/api/")) {
-      if (!authorised(request, env)) return jsonCors({ error: "unauthorised" }, { status: 401 });
+      if (!(await authorised(request, env))) return jsonCors({ error: "unauthorised" }, { status: 401 });
       await ensureTables(env);
+      if (url.pathname === "/api/admin/status" && request.method === "GET") {
+        const one = async q => { try { return await env.DB.prepare(q).first(); } catch(e) { return null; } };
+        const many = async q => { try { return (await env.DB.prepare(q).all()).results || []; } catch(e) { return []; } };
+        return jsonCors({
+          status: "ok", version: "2026-12-31-hardening",
+          config: { webhook_signature_configured: !!env.META_APP_SECRET, whatsapp_sending_configured: !!(env.WHATSAPP_TOKEN && env.WHATSAPP_PHONE_ID), ai_configured: !!env.AI, session_hours: SESSION_HOURS },
+          counts: {
+            inbox_messages: (await one("SELECT COUNT(*) AS n FROM inbox"))?.n ?? null,
+            orders: (await one("SELECT COUNT(*) AS n FROM orders"))?.n ?? null,
+            catalogue_items: (await one("SELECT COUNT(*) AS n FROM catalogue_items"))?.n ?? null,
+            failed_deliveries: (await one("SELECT COUNT(*) AS n FROM inbox WHERE kind='status' AND body LIKE '%failed%'"))?.n ?? null,
+            system_errors_24h: (await one("SELECT COUNT(*) AS n FROM system_events WHERE level='error' AND created_at >= datetime('now','-1 day')"))?.n ?? null
+          },
+          last_inbox_at: (await one("SELECT MAX(created_at) AS t FROM inbox"))?.t || null,
+          recent_system_events: await many("SELECT level,kind,message,created_at FROM system_events ORDER BY id DESC LIMIT 20"),
+          recent_audit: await many("SELECT action,entity,entity_id,customer_code,details,created_at FROM audit_log ORDER BY id DESC LIMIT 20")
+        });
+      }
+      if (url.pathname === "/api/admin/export" && request.method === "GET") {
+        const tables = ["inbox","orders","catalogue_items","customer_rates","rate_history","sender_codes","audit_log","system_events"];
+        const dump = { exported_at: new Date().toISOString(), service: "Sangam Order Desk", tables: {} };
+        for (const t of tables) { try { dump.tables[t] = (await env.DB.prepare("SELECT * FROM "+t).all()).results || []; } catch(e) { dump.tables[t] = { error: "table unavailable" }; } }
+        await audit(env,"backup_export","database","","","Full JSON backup exported by authorised dashboard user");
+        return new Response(JSON.stringify(dump), { headers: { ...CORS, "content-type": "application/json", "content-disposition": "attachment; filename=sangam-order-desk-backup.json" } });
+      }
       if (url.pathname === "/api/inbox" && request.method === "GET") {
         const senders = await env.DB.prepare("SELECT DISTINCT json_extract(raw_json,'$.from') AS sender FROM inbox WHERE json_extract(raw_json,'$.from') IS NOT NULL").all();
         for (const r of senders.results || []) {
@@ -326,7 +395,8 @@ export default {
         if (!row || !row.sender) return jsonCors({ error: "Sender not found for this message" }, { status: 404 });
         const res = await fetch(`https://graph.facebook.com/v21.0/${env.WHATSAPP_PHONE_ID}/messages`, { method: "POST", headers: { "Authorization": `Bearer ${env.WHATSAPP_TOKEN}`, "Content-Type": "application/json" }, body: JSON.stringify({ messaging_product: "whatsapp", to: row.sender, type: "text", text: { body: String(data.text || "").slice(0, 4000) } }) });
         const out = await res.json().catch(() => ({}));
-        if (!res.ok) return jsonCors({ error: "Meta rejected send", detail: out.error?.message || res.status }, { status: 502 });
+        if (!res.ok) { await sysEvent(env,"error","confirmation_send_failed","Meta rejected confirmation send, status "+res.status); await audit(env,"confirmation_send_failed","inbox",data.inbox_id,"","Meta status "+res.status); return jsonCors({ error: "Meta rejected send", detail: out.error?.message || res.status }, { status: 502 }); }
+        await audit(env,"confirmation_sent","inbox",data.inbox_id,"","Free-form confirmation sent");
         return jsonCors({ sent: true, message_id: out.messages?.[0]?.id || null });
       }
       if (url.pathname === "/api/reply-template" && request.method === "POST") {
@@ -337,7 +407,8 @@ export default {
         const params = (data.params || []).map(v => ({ type: "text", text: String(v).slice(0, 500) }));
         const res = await fetch(`https://graph.facebook.com/v21.0/${env.WHATSAPP_PHONE_ID}/messages`, { method: "POST", headers: { "Authorization": `Bearer ${env.WHATSAPP_TOKEN}`, "Content-Type": "application/json" }, body: JSON.stringify({ messaging_product: "whatsapp", to: row.sender, type: "template", template: { name: data.template || "order_confirmation", language: { code: "en" }, components: [{ type: "body", parameters: params }] } }) });
         const out = await res.json().catch(() => ({}));
-        if (!res.ok) return jsonCors({ error: "Meta rejected template send", detail: out.error?.message || res.status }, { status: 502 });
+        if (!res.ok) { await sysEvent(env,"error","template_send_failed","Meta rejected template send, status "+res.status); await audit(env,"template_send_failed","inbox",data.inbox_id,"","Meta status "+res.status); return jsonCors({ error: "Meta rejected template send", detail: out.error?.message || res.status }, { status: 502 }); }
+        await audit(env,"template_sent","inbox",data.inbox_id,"","Template "+(data.template || "order_confirmation"));
         return jsonCors({ sent: true, template: data.template || "order_confirmation" });
       }
       if (url.pathname === "/api/orders" && request.method === "GET") {
@@ -363,12 +434,13 @@ export default {
           if (l.rate === null || l.rate === undefined || l.rate === "") continue;
           const old = l.previous_rate, store = !!l.store_default;
           if (old !== null && old !== undefined && Number(l.rate) !== Number(old))
-            await env.DB.prepare("INSERT INTO rate_history(customer_code,item,unit,old_rate,new_rate,stored_as_default) VALUES(?,?,?,?,?,?)").bind(data.customer, l.item, l.unit, old, l.rate, store ? 1 : 0).run();
+            { await env.DB.prepare("INSERT INTO rate_history(customer_code,item,unit,old_rate,new_rate,stored_as_default) VALUES(?,?,?,?,?,?)").bind(data.customer, l.item, l.unit, old, l.rate, store ? 1 : 0).run(); await audit(env,"rate_changed","customer_rate",l.item,data.customer,old+" -> "+l.rate+" per "+l.unit+(store?" (stored as default)":" (this bill only)")); }
           if (old === null || old === undefined || store)
             await env.DB.prepare("INSERT INTO customer_rates(customer_code,item,unit,default_rate,last_rate) VALUES(?,?,?,?,?) ON CONFLICT(customer_code,item,unit) DO UPDATE SET default_rate=excluded.default_rate,last_rate=excluded.last_rate,updated_at=CURRENT_TIMESTAMP").bind(data.customer, l.item, l.unit, l.rate, l.rate).run();
           else
             await env.DB.prepare("UPDATE customer_rates SET last_rate=?,updated_at=CURRENT_TIMESTAMP WHERE customer_code=? AND item=? AND unit=?").bind(l.rate, data.customer, l.item, l.unit).run();
         }
+        await audit(env, open ? "order_merged" : "order_created", "order", inserted.meta.last_row_id, data.customer, status+" · "+(data.lines||[]).length+" lines");
         return jsonCors({ saved_order_id: inserted.meta.last_row_id, status });
       }
       if (url.pathname.startsWith("/api/orders/") && request.method === "PATCH") {
@@ -377,7 +449,10 @@ export default {
         const pay = ["Unpaid","Part paid","Paid"];
         if (data.workflow_status && !wf.includes(data.workflow_status)) return jsonCors({error:"bad workflow status"},{status:400});
         if (data.payment_status && !pay.includes(data.payment_status)) return jsonCors({error:"bad payment status"},{status:400});
+        const before = await env.DB.prepare("SELECT customer_code,workflow_status,payment_status FROM orders WHERE id=?").bind(id).first();
         await env.DB.prepare("UPDATE orders SET workflow_status=COALESCE(?,workflow_status), payment_status=COALESCE(?,payment_status), updated_at=CURRENT_TIMESTAMP WHERE id=?").bind(data.workflow_status||null,data.payment_status||null,id).run();
+        if (data.workflow_status) await audit(env,"order_status_changed","order",id,before?.customer_code||"",(before?.workflow_status||"New")+" -> "+data.workflow_status);
+        if (data.payment_status) await audit(env,"payment_status_changed","order",id,before?.customer_code||"",(before?.payment_status||"Unpaid")+" -> "+data.payment_status);
         return jsonCors({updated:true,id});
       }
       if ((url.pathname.startsWith("/api/media/") || url.pathname === "/api/transcribe") && request.method !== "OPTIONS") {
@@ -407,6 +482,7 @@ export default {
         const data = await request.json();
         try { await env.DB.prepare("ALTER TABLE sender_codes ADD COLUMN label TEXT").run(); } catch(e) {} try { await env.DB.prepare("ALTER TABLE sender_codes ADD COLUMN branch TEXT").run(); } catch(e) {}
         try { await env.DB.prepare("ALTER TABLE sender_codes ADD COLUMN branch TEXT").run(); } catch(e) {} await env.DB.prepare("UPDATE sender_codes SET label=?, branch=? WHERE code=?").bind(String(data.label||"").slice(0,120), String(data.branch||"").slice(0,80), data.code).run();
+        await audit(env,"company_name_changed","customer",data.code,data.code,String(data.label||"")+(data.branch?" — "+data.branch:""));
         return jsonCors({updated:true, code:data.code, label:data.label});
       }
       if (url.pathname === "/api/items" && request.method === "GET") {
@@ -418,6 +494,7 @@ export default {
         if (!d.name) return jsonCors({ error: "name required" }, { status: 400 });
         await env.DB.prepare("INSERT INTO catalogue_items(name,category,subcategory,unit,aliases) VALUES(?,?,?,?,?) ON CONFLICT(name) DO UPDATE SET category=excluded.category,subcategory=excluded.subcategory,unit=excluded.unit,aliases=excluded.aliases")
           .bind(d.name, d.category || "", d.subcategory || "", d.unit || "", d.aliases || "").run();
+        await audit(env,"catalogue_item_saved","catalogue_item",d.name,"",(d.category||"")+" / "+(d.subcategory||"")+" · "+(d.unit||""));
         return jsonCors({ saved: d.name });
       }
       return jsonCors({ error: "not found" }, { status: 404 });
@@ -431,8 +508,15 @@ export default {
       return new Response("Forbidden", { status: 403 });
     }
     if (request.method === "POST") {
-      const payload = await request.json().catch(() => ({}));
+      const rawBody = await request.text();
+      const sig = await verifyMetaSignature(request, env, rawBody);
       await ensureTables(env);
+      if (sig === "invalid") { await sysEvent(env,"error","webhook_signature_invalid","Rejected webhook with invalid Meta signature"); return new Response("Invalid signature", { status: 401 }); }
+      if (sig === "not_configured") {
+        const recent = await env.DB.prepare("SELECT id FROM system_events WHERE kind='webhook_signature_not_configured' AND created_at >= datetime('now','-1 hour') LIMIT 1").first().catch(()=>null);
+        if (!recent) await sysEvent(env,"warn","webhook_signature_not_configured","META_APP_SECRET not set; webhook accepted without signature verification");
+      }
+      let payload = {}; try { payload = JSON.parse(rawBody || "{}"); } catch(e) { await sysEvent(env,"error","webhook_bad_json","Webhook body was not valid JSON"); return new Response("Bad JSON", { status: 400 }); }
       let received = 0;
       for (const entry of payload.entry || []) for (const change of entry.changes || [])
         for (const message of [...(change.value?.messages || []), ...(change.value?.message_echoes || [])]) {

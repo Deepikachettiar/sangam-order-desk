@@ -39,12 +39,12 @@
 - [x] Click message → clean order rows
 - [x] Item matching with customer wording kept beside matched item
 - [x] Needs confirmation flags with exact questions
-- [ ] Edit quantity/unit/item before saving
+- [x] Edit quantity/unit/item before saving (React Order Review: editable subcategory/qty/rate, remove line)
 - [x] Save order with status
 - [x] Print bill draft
 - [x] Merge add-on messages into same order
 - [x] Attach customer photos to order for human check (caption + media id captured; viewing needs media download step)
-- [ ] Voice-note transcription
+- [x] Voice-note transcription (Cloudflare AI; retest on real voice note pending Deepika confirmation)
 - [ ] Handwritten list image reading
 
 ## 4. Customer rates and billing
@@ -57,7 +57,7 @@
 - [ ] Discounts and totals
 - [ ] Tally Prime connection against a test copy first
 - [ ] Editable Tally GST bill, print before marking done, store bill copy
-- [ ] Payment status per bill
+- [x] Payment status per bill (Unpaid / Part paid / Paid, live 2026-12-30)
 
 ## 5. Owner workflow
 
@@ -90,25 +90,41 @@
 - [ ] Parents use dashboard daily and give corrections
 - [ ] Fix aliases/pack questions from real orders
 - [ ] Grow to 20–30 customers
-- [ ] Backups and error alerts
+- [x] Backup export + restore-test procedure (System tab download; docs/PRODUCTION-HARDENING.md) — first real backup + restore test still to run
+- [ ] Error alerts to Deepika (failures now recorded + visible in System tab; push/email alert not yet)
 - [ ] Costs tracked (Meta conversations, hosting)
 - [ ] Separable modules packaged for reuse/sale to other businesses
 
 ## 9. Production-ready bar (every module must pass)
 
 - [ ] Real Sangam data only, no dummy data in production
-- [ ] Login/key protection, role-based access, session timeout
+- [x] Login protection + 12-hour signed session timeout (2026-12-31)
+- [ ] Role-based access (owner vs staff)
 - [ ] Secrets in Cloudflare/Meta secret storage only, never in code/chat
 - [ ] Customer phone numbers/GSTINs never in chat, memory or logs shown to Muse
-- [ ] Webhook signature verification and duplicate-message protection
-- [ ] Error handling: failed messages retry, nothing silently lost
-- [ ] Daily database backup and restore test
+- [x] Duplicate-message protection (unique message_id, verified)
+- [ ] Webhook signature verification — code live 2026-12-31, activates when Deepika adds META_APP_SECRET Worker secret
+- [x] Failed sends/parses recorded + visible in System tab (2026-12-31)
+- [ ] Automatic retry queue for failed sends
+- [x] On-demand full backup export (System tab, 2026-12-31)
+- [ ] Scheduled daily backup + first restore test run
 - [ ] Uptime/error alerts to Deepika
-- [ ] Audit log: who changed rates, orders and bills
+- [x] Audit log for orders, status, payment, rates, company name, catalogue, sends, logins, exports (2026-12-31; single shared login, so actor = dashboard user)
 - [ ] Meta policy compliance: opt-in, templates, 24-hour window rules
-- [ ] Privacy policy and data-deletion process live
+- [x] Privacy policy live at /privacy
+- [ ] Data-deletion process documented/tested
 - [ ] GST/Tally totals reconciled against real bills before go-live
-- [ ] Parents trained, one-page how-to in simple words
-- [ ] Support plan: what to do if WhatsApp/Meta/Cloudflare is down
+- [x] One-page parents' how-to written (2026-12-30)
+- [ ] Parents practice session done
+- [x] Fallback documented (phone orders; messages wait in inbox; docs/PRODUCTION-HARDENING.md)
 - [ ] Cost dashboard: Meta conversations, hosting, per-order cost
 - [ ] Pilot sign-off by parents before adding more customers
+## 10. Remaining blockers needing Deepika (2026-12-31)
+- [ ] Add META_APP_SECRET Worker secret (Meta app secret) to switch on webhook signature verification
+- [ ] Pack conversions + starting/standard rates for the 2 trial customers
+- [ ] Tally test-company details (party/stock/GST ledger names) — test copy only, never live books first
+- [ ] Business verification outcome → WhatsApp display name showing in chats
+- [ ] Pick 2 trial customers and tell them the WhatsApp number
+- [ ] Parents 15-minute practice on the dashboard
+- [ ] Approval to clean up test messages/orders before live customers
+- [ ] First backup download + restore test into a throwaway database

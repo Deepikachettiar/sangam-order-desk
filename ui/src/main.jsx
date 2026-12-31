@@ -6,9 +6,11 @@ const API = 'https://sangam-order-desk.deepika28226.workers.dev'
 const STATUSES = ['New','Needs confirmation','Confirmed','Packing','Billed','Delivered','Cancelled']
 
 function App() {
-  const [key, setKey] = useState(localStorage.getItem('sangamKey') || '')
+  const [key, setKey] = useState('')
+  const [session, setSession] = useState(() => { const t = localStorage.getItem('sangamSession') || ''; const exp = Number(localStorage.getItem('sangamSessionExp') || 0); return t && exp > Date.now() ? t : '' })
+  const [system, setSystem] = useState(null)
   const [loggedIn, setLoggedIn] = useState(false)
-  const [loading, setLoading] = useState(!!localStorage.getItem('sangamKey'))
+  const [loading, setLoading] = useState(!!(localStorage.getItem('sangamSession') || localStorage.getItem('sangamKey')))
   const [tab, setTab] = useState('queue')
   const [inbox, setInbox] = useState([])
   const [orders, setOrders] = useState([])
@@ -22,7 +24,7 @@ function App() {
   const [customDate, setCustomDate] = useState('')
   const lastSeen = useRef(parseInt(localStorage.getItem('sangamLastSeen') || '0'))
 
-  const headers = () => ({ 'Content-Type': 'application/json', 'x-dashboard-key': key })
+  const headers = () => session ? { 'Content-Type': 'application/json', 'Authorization': 'Bearer ' + session } : { 'Content-Type': 'application/json', 'x-dashboard-key': key }
   const labels = {}
   inbox.forEach(x => { if (x.customer_code && x.customer_label) labels[x.customer_code] = x.customer_label.replace(/company name\s*:\s*/i,'').split(/\s*[-—]\s*branch\s*:\s*/i)[0].trim() + (x.customer_branch ? ' — ' + x.customer_branch.replace(/branch\s*:\s*/i,'') : '') })
   const processedMax = {}
@@ -34,7 +36,7 @@ function App() {
       fetch(API + '/api/inbox', { headers: headers() }),
       fetch(API + '/api/orders', { headers: headers() })
     ])
-    if (!a.ok) { setLoading(false); setToast('Wrong password'); return false }
+    if (!a.ok) { setLoading(false); if (a.status === 401) { localStorage.removeItem('sangamSession'); localStorage.removeItem('sangamSessionExp'); setSession(''); setLoggedIn(false) } setToast('Session expired or wrong password — please login again'); return false }
     setLoading(false); const rows = await a.json(); setInbox(rows); setOrders(await b.json()); setLoggedIn(true); fetch(API + '/api/items', { headers: headers() }).then(r => r.json()).then(setItems).catch(() => {})
     const fresh = rows.filter(x => x.kind !== 'status' && x.id > lastSeen.current)
     if (fresh.length && loggedIn) {
@@ -44,16 +46,20 @@ function App() {
     }
     return true
   }
-  useEffect(() => { if (key) loadAll() }, [])
-  useEffect(() => { if (!loggedIn) return; const t = setInterval(loadAll, 15000); return () => clearInterval(t) }, [loggedIn, key])
+  useEffect(() => { (async () => { if (session) { loadAll(); return } const old = localStorage.getItem('sangamKey'); if (old) { const r = await fetch(API + '/api/session', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ key: old }) }); if (r.ok) { const d = await r.json(); localStorage.setItem('sangamSession', d.token); localStorage.setItem('sangamSessionExp', String(Date.parse(d.expires_at))); localStorage.removeItem('sangamKey'); setSession(d.token) } else setLoading(false) } })() }, [])
+  useEffect(() => { if (session && !loggedIn) loadAll() }, [session])
+  useEffect(() => { if (!loggedIn) return; const t = setInterval(loadAll, 15000); return () => clearInterval(t) }, [loggedIn, session])
 
   async function login(e) {
-    e.preventDefault(); localStorage.setItem('sangamKey', key)
-    if (await loadAll()) {
-      if ('Notification' in window && Notification.permission === 'default') Notification.requestPermission()
-    }
+    e.preventDefault()
+    const r = await fetch(API + '/api/session', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ key }) })
+    if (!r.ok) { setToast('Wrong password'); return }
+    const d = await r.json(); localStorage.setItem('sangamSession', d.token); localStorage.setItem('sangamSessionExp', String(Date.parse(d.expires_at))); localStorage.removeItem('sangamKey'); setSession(d.token); setKey('')
+    if ('Notification' in window && Notification.permission === 'default') Notification.requestPermission()
   }
-  function logout() { localStorage.removeItem('sangamKey'); location.reload() }
+  function logout() { localStorage.removeItem('sangamKey'); localStorage.removeItem('sangamSession'); localStorage.removeItem('sangamSessionExp'); location.reload() }
+  async function loadSystem() { const r = await fetch(API + '/api/admin/status', { headers: headers() }); if (r.ok) setSystem(await r.json()) }
+  async function downloadBackup() { const r = await fetch(API + '/api/admin/export', { headers: headers() }); if (!r.ok) return alert('Backup failed'); const a = document.createElement('a'); a.href = URL.createObjectURL(await r.blob()); a.download = 'sangam-order-desk-backup-' + new Date().toISOString().slice(0,10) + '.json'; a.click() }
 
   async function openCustomer(code, rows) {
     await loadAll()
@@ -110,8 +116,8 @@ function App() {
     <div className="layout">
       <aside>
         <h1>Sangam Order Desk</h1><p>WhatsApp orders, made simple</p>
-        {[['queue','New Orders'],['orders','All Orders'],['review','Order Review'],['catalogue','Catalogue'],['status','Delivery Status']].map(([id, label]) =>
-          <button key={id} className={tab === id ? 'active' : ''} onClick={() => setTab(id)}>{label}{id === 'queue' && newCount > 0 && <span className="badge">{newCount}</span>}</button>)}
+        {[['queue','New Orders'],['orders','All Orders'],['review','Order Review'],['catalogue','Catalogue'],['status','Delivery Status'],['system','System']].map(([id, label]) =>
+          <button key={id} className={tab === id ? 'active' : ''} onClick={() => { setTab(id); if (id === 'system') loadSystem() }}>{label}{id === 'queue' && newCount > 0 && <span className="badge">{newCount}</span>}</button>)}
         <button onClick={logout} className="logout">Logout</button>
       </aside>
       <main>
@@ -172,6 +178,15 @@ function App() {
             <button onClick={async () => { const name = document.getElementById('newItemName').value.trim(); if (!name) return alert('Enter item name'); const r = await fetch(API + '/api/items', { method: 'POST', headers: headers(), body: JSON.stringify({ name, category: document.getElementById('newItemCat').value, subcategory: document.getElementById('newItemSub').value, unit: document.getElementById('newItemUnit').value || 'nos', aliases: name }) }); alert(r.ok ? 'Added: ' + name : 'Could not add'); loadAll() }}>Add item</button></div>
           {items.filter(x => (x.name + x.category + (x.subcategory||'')).toLowerCase().includes(search.toLowerCase())).slice(0, 200).map((x, i) =>
             <div className="card" key={i}><b>{x.name}</b> <span className="meta">{x.category} / {x.subcategory} · {x.unit}</span></div>)}</>}
+        {tab === 'system' && <><h2>System</h2>
+          <div className="card"><button onClick={loadSystem}>Refresh status</button> <button onClick={downloadBackup}>Download backup</button>
+          {!system ? <p className="meta">Loading system status…</p> : <>
+            <p><b>Version:</b> {system.version} · <b>Session:</b> {system.config.session_hours} hours · <b>AI:</b> {system.config.ai_configured ? 'on' : 'off'} · <b>WhatsApp sending:</b> {system.config.whatsapp_sending_configured ? 'configured' : 'not configured'} · <b>Webhook signature:</b> {system.config.webhook_signature_configured ? 'verified' : 'NOT configured — add META_APP_SECRET'}</p>
+            <p><b>Messages:</b> {system.counts.inbox_messages} · <b>Orders:</b> {system.counts.orders} · <b>Catalogue:</b> {system.counts.catalogue_items} · <b>Failed deliveries:</b> {system.counts.failed_deliveries} · <b>Errors (24h):</b> {system.counts.system_errors_24h}</p>
+            <p className="meta">Last message (UTC): {system.last_inbox_at || '—'}</p>
+            <h3>Recent problems</h3>{system.recent_system_events.length === 0 ? <p className="meta">None recorded.</p> : system.recent_system_events.map((x,i) => <p key={i}><b>{x.level}</b> {x.kind} — {x.message} <span className="meta">{x.created_at} UTC</span></p>)}
+            <h3>Recent changes (audit)</h3>{system.recent_audit.length === 0 ? <p className="meta">None recorded yet.</p> : system.recent_audit.map((x,i) => <p key={i}>{x.action} · {x.entity} {x.entity_id} {x.customer_code} — {x.details} <span className="meta">{x.created_at} UTC</span></p>)}
+          </>}</div></>}
         {tab === 'status' && <><h2>Delivery Status</h2>
           {Object.values(inbox.filter(x => x.kind === 'status').reduce((m,x) => { if (!m[x.customer_code]) m[x.customer_code] = x; return m }, {})).map(x => <div className="card" key={x.id}><b>{x.body.replace('[delivery ','').replace(']','')}</b> <span className="meta">{labels[x.customer_code] || x.customer_code} · {new Date(x.created_at + 'Z').toLocaleString('en-IN', { timeZone: 'Asia/Kolkata' })}</span></div>)}</>}
       </main>
