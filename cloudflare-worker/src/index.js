@@ -187,7 +187,7 @@ async function ocrImage(env, message) {
 async function autoReply(env, message, body) {
   if (message.type === "image" || message.type === "document") { const ocr = await ocrImage(env, message); if (ocr) body = ocr; }
   try {
-    const sender = message.from; if (!sender || message.type !== "text") return;
+    const sender = message.from; if (!sender || !["text","image","document"].includes(message.type)) return;
     for (const col of ["label TEXT","branch TEXT","person TEXT","asked_company INTEGER DEFAULT 0"]) { try { await env.DB.prepare(`ALTER TABLE sender_codes ADD COLUMN ${col}`).run(); } catch(e) {} }
     let cust = await env.DB.prepare("SELECT * FROM sender_codes WHERE sender=?").bind(sender).first();
     if (!cust) {
