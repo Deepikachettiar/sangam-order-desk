@@ -76,7 +76,7 @@ function parseOrder(text) {
   const lines = [];
   for (const raw0 of splitOrderText(text)) {
     const raw = raw0.trim().replace(/^[-•\s]+/, "");
-    if (!raw || /^test order/i.test(raw) || /^hi+\.?$/i.test(raw) || /^(company name|branch|name|my name)\s*:/i.test(raw)) continue;
+    if (!raw || /^(a\s+)?new order$/i.test(raw) || /^order$/i.test(raw) || /^test order/i.test(raw) || /^hi+\.?$/i.test(raw) || /^(company name|branch|name|my name)\s*:/i.test(raw)) continue;
     const low = raw.toLowerCase();
     const colours = [...low.matchAll(/(red|black|blue|green)\s*=\s*(\d+(?:\.\d+)?)/g)];
     if (colours.length && /marker|marketer/.test(low)) {
@@ -115,7 +115,7 @@ async function parseOrderAI(env, text) {
     const match = raw.match(/\[[\s\S]*\]/); if (!match) return fallback;
     const rows = JSON.parse(match[0]);
     if (!Array.isArray(rows) || !rows.length) return fallback;
-    const segs = splitOrderText(text);
+    const segs = splitOrderText(text).filter(s=>!/^(a\s+)?new order$/i.test(s.trim()));
     return rows.map((r,idx) => {
       const seg = segs[idx] || segs.find(s=>String(r.item||"").toLowerCase().split(/\s+/).some(w=>w.length>3&&s.toLowerCase().includes(w))) || String(r.item||"");
       let item = String(r.item || "Unmatched item"), sub = String(r.subcategory || ""), q = String(r.question || "");
@@ -204,7 +204,7 @@ async function autoReply(env, message, body) {
     if (!lines.length) return;
     const matched = lines.filter(l => l.item !== "Unmatched item");
     const unmatched = lines.filter(l => l.item === "Unmatched item");
-    const cleanCo = String(cust.label||"").replace(/^(company name|company|branch|name)\s*:\s*/i,"").split(/\s+branch\s*:/i)[0].trim(); let text = `Namaste ${cleanCo}, Sangam Marketing Services received your order:`;
+    const cleanCo = String(cust.label||"").replace(/^(company name|company|branch|name)\s*:\s*/i,"").split(/\s*-?\s*branch\s*:/i)[0].trim(); let text = `Namaste ${cleanCo}, Sangam Marketing Services received your order:`;
     for (const l of matched) text += `\n- ${l.item}${l.subcategory ? " (" + l.subcategory + ")" : ""} x ${l.qty ?? "?"} ${l.unit}${l.pack_info ? " ("+l.pack_info+")" : ""}`;
     if (unmatched.length) text += `\n\nWe could not match: ${unmatched.map(l=>l.customer_text).join(", ")}. We will check this item and reply again shortly.`;
     text += "\n\nIs this correct? Please reply YES or tell us any correction.";
