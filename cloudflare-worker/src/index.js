@@ -107,11 +107,19 @@ function parseOrder(text) {
 
 async function parseOrderAI(env, text) {
   const fallback = parseOrder(text);
-  if (!env.AI || !text) return fallback;
+  if ((!env.AI && !env.GEMINI_API_KEY) || !text) return fallback;
   try {
     const prompt = `You read wholesale office-supplies orders sent on WhatsApp in India. Split the message into order lines. Ignore greetings, filler, and identity lines like company name/branch/person name. For each line return item (standard product name), subcategory (brand, size like A4/A3, GSM, pages, colour, type - joined with " \u00b7 ", empty if none), qty (number or null), unit (nos/pkt/box/case/bundle/bottle/kg/ream/roll/can or empty), question (what staff must confirm, empty if clear). "200 pages 10 nos" means subcategory 200 pages, qty 10 nos. "5 pieces" means qty 5 nos. Reply ONLY with a JSON array, no other text. Message: ${JSON.stringify(text)}`;
-    const out = await env.AI.run("@cf/meta/llama-3.1-8b-instruct", { messages: [{ role: "user", content: prompt }], max_tokens: 800 });
-    const raw = typeof out === "string" ? out : (out.response || "");
+    let raw = "";
+    if (env.GEMINI_API_KEY) {
+      const model = env.GEMINI_MODEL || "gemini-2.5-flash-lite";
+      const gr = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent`, { method:"POST", headers:{"Content-Type":"application/json","x-goog-api-key":env.GEMINI_API_KEY}, body: JSON.stringify({contents:[{parts:[{text:prompt}]}], generationConfig:{temperature:0, maxOutputTokens:800}}) });
+      const gj = await gr.json(); raw = gj?.candidates?.[0]?.content?.parts?.map(p=>p.text||"").join("") || "";
+      if (!raw) throw new Error("gemini empty");
+    } else {
+      const out = await env.AI.run("@cf/meta/llama-3.1-8b-instruct", { messages: [{ role: "user", content: prompt }], max_tokens: 800 });
+      raw = typeof out === "string" ? out : (out.response || "");
+    }
     const match = raw.match(/\[[\s\S]*\]/); if (!match) return fallback;
     const rows = JSON.parse(match[0]);
     if (!Array.isArray(rows) || !rows.length) return fallback;
@@ -376,7 +384,7 @@ export default {
   async fetch(request, env) {
     const url = new URL(request.url);
     if (request.method === "OPTIONS") return new Response(null,{headers:CORS});
-    if (url.pathname === "/health") return Response.json({ status: "ok", service: "Sangam Order Desk", version: "2026-12-31-hardening", webhook_signature_configured: !!env.META_APP_SECRET, whatsapp_sending_configured: !!(env.WHATSAPP_TOKEN && env.WHATSAPP_PHONE_ID), ai_configured: !!env.AI, session_hours: SESSION_HOURS });
+    if (url.pathname === "/health") return Response.json({ status: "ok", service: "Sangam Order Desk", version: "2026-12-31-hardening", webhook_signature_configured: !!env.META_APP_SECRET, whatsapp_sending_configured: !!(env.WHATSAPP_TOKEN && env.WHATSAPP_PHONE_ID), ai_configured: !!(env.AI||env.GEMINI_API_KEY), ai_provider: env.GEMINI_API_KEY ? "gemini" : "cloudflare-llama", session_hours: SESSION_HOURS });
     if (url.pathname === "/" || url.pathname === "/website") return new Response("<!doctype html>\n<html lang=\"en\"><head><meta charset=\"utf-8\"><meta name=\"viewport\" content=\"width=device-width,initial-scale=1\">\n<title>Sangam Marketing Services | Office Supplies Wholesale Bengaluru</title>\n<meta name=\"description\" content=\"Sangam Marketing Services supplies office stationery, computer consumables, housekeeping, packing and pantry materials to businesses in Bengaluru.\">\n<style>body{font-family:Arial,sans-serif;margin:0;color:#17365d;line-height:1.6}header,main,footer{max-width:900px;margin:auto;padding:32px 20px}h1{font-size:42px;margin:8px 0}.tag{color:#3f69af;font-weight:bold}.grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(220px,1fr));gap:16px}.card{border:1px solid #d9eaf7;border-radius:14px;padding:18px}footer{background:#f4f8fc;max-width:none}footer div{max-width:900px;margin:auto}.todo{background:#fff2cc;padding:12px;border-radius:10px}</style></head>\n<body><header><p class=\"tag\">The Stationery World</p><h1>Sangam Marketing Services</h1><p>Wholesale supplier of office stationery, computer consumables, housekeeping, packing and pantry materials for businesses in Bengaluru.</p><p><strong>Original \u00b7 Honest \u00b7 Prompt Service</strong></p></header>\n<main><h2>What we supply</h2><div class=\"grid\">\n<section class=\"card\"><h3>Office Stationery</h3><p>Copier paper, pens, markers, files, folders, tapes, registers and desk essentials.</p></section>\n<section class=\"card\"><h3>Computer Consumables</h3><p>Toner, cartridges, storage media and computer accessories.</p></section>\n<section class=\"card\"><h3>Housekeeping</h3><p>Tissues, cleaning chemicals, cloths, mops, bins and hygiene supplies.</p></section>\n<section class=\"card\"><h3>Pantry</h3><p>Tea, coffee, packaged drinking water, biscuits, cups and pantry essentials.</p></section>\n<section class=\"card\"><h3>Packing Materials</h3><p>Wrap, covers, strapping and packing tools.</p></section>\n<section class=\"card\"><h3>Own Brands</h3><p>Quality products supplied through Sangam at optimised cost.</p></section></div>\n<h2>Contact</h2><p>Phone: <a href=\"tel:+919341236418\">+91 93412 36418</a></p><p class=\"todo\">Public business address and email to be copied from Meta before publishing, as approved by Deepika. WhatsApp ordering number is different and will be added after WhatsApp setup.</p></main>\n<footer><div><strong>Sangam Marketing Services</strong><br>Bengaluru, Karnataka, India</div></footer></body></html>\n", { headers: { "content-type": "text/html; charset=utf-8" } });
     if (url.pathname === "/privacy") return new Response(`<!doctype html><title>Sangam Order Desk Privacy Policy</title><main style="font-family:Arial;max-width:760px;margin:40px auto;line-height:1.6"><h1>Sangam Order Desk Privacy Policy</h1><p>Effective 27 December 2026.</p><p>Sangam Marketing Services uses Sangam Order Desk to receive and process WhatsApp order messages sent to Sangam, including message content, sender phone number/profile details provided by WhatsApp, order details and billing/rate history needed to fulfil orders and payment follow-up.</p><p>Data is used only to process orders, clarify items, prepare bills, provide service and meet legal/accounting duties. Data is not sold. Access is limited to authorised Sangam personnel and service providers needed to operate messaging/hosting.</p><p>Data is retained while needed for orders, accounts and legal records, then deleted or anonymised where practical. Customers may contact Sangam Marketing Services on +91 93412 36418 to request access, correction or deletion subject to legal/accounting retention.</p></main>`, { headers: { "content-type": "text/html; charset=utf-8" } });
     if (url.pathname === "/" || url.pathname === "/dashboard") return new Response(DASHBOARD, { headers: { "content-type": "text/html; charset=utf-8" } });
@@ -395,7 +403,7 @@ export default {
         const many = async q => { try { return (await env.DB.prepare(q).all()).results || []; } catch(e) { return []; } };
         return jsonCors({
           status: "ok", version: "2026-12-31-hardening",
-          config: { webhook_signature_configured: !!env.META_APP_SECRET, whatsapp_sending_configured: !!(env.WHATSAPP_TOKEN && env.WHATSAPP_PHONE_ID), ai_configured: !!env.AI, session_hours: SESSION_HOURS },
+          config: { webhook_signature_configured: !!env.META_APP_SECRET, whatsapp_sending_configured: !!(env.WHATSAPP_TOKEN && env.WHATSAPP_PHONE_ID), ai_configured: !!(env.AI||env.GEMINI_API_KEY), ai_provider: env.GEMINI_API_KEY ? "gemini" : "cloudflare-llama", session_hours: SESSION_HOURS },
           counts: {
             inbox_messages: (await one("SELECT COUNT(*) AS n FROM inbox"))?.n ?? null,
             orders: (await one("SELECT COUNT(*) AS n FROM orders"))?.n ?? null,
