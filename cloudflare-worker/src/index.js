@@ -125,6 +125,16 @@ async function sendWhatsApp(env, to, text) {
   if (!res.ok) await sysEvent(env,"error","whatsapp_send_failed","Automated WhatsApp send failed with status "+res.status);
   return res.ok;
 }
+
+async function fillRememberedBrands(env, code, lines){
+  try{ await env.DB.prepare("CREATE TABLE IF NOT EXISTS customer_brand_prefs (customer_code TEXT, item TEXT, subcategory TEXT, confirmed_at TEXT DEFAULT CURRENT_TIMESTAMP, PRIMARY KEY(customer_code,item))").run(); }catch(e){}
+  for(const l of lines){ if(!l.subcategory && l.item!=="Unmatched item"){ const r=await env.DB.prepare("SELECT subcategory FROM customer_brand_prefs WHERE customer_code=? AND item=?").bind(code,l.item).first(); if(r&&r.subcategory){ l.subcategory=r.subcategory; l.brand_source="remembered"; } else l.brand_source=""; } else if(l.subcategory) l.brand_source="customer"; }
+  return lines;
+}
+async function saveBrandPrefs(env, code, lines){
+  try{ await env.DB.prepare("CREATE TABLE IF NOT EXISTS customer_brand_prefs (customer_code TEXT, item TEXT, subcategory TEXT, confirmed_at TEXT DEFAULT CURRENT_TIMESTAMP, PRIMARY KEY(customer_code,item))").run(); }catch(e){}
+  for(const l of lines||[]){ if(l.item && l.item!=="Unmatched item" && l.subcategory) await env.DB.prepare("INSERT INTO customer_brand_prefs(customer_code,item,subcategory) VALUES(?,?,?) ON CONFLICT(customer_code,item) DO UPDATE SET subcategory=excluded.subcategory,confirmed_at=CURRENT_TIMESTAMP").bind(code,l.item,l.subcategory).run(); }
+}
 async function autoReply(env, message, body) {
   try {
     const sender = message.from; if (!sender || message.type !== "text") return;
@@ -151,7 +161,20 @@ async function autoReply(env, message, body) {
       }
       return;
     }
-    const lines = await parseOrderAI(env, body);
+    if (/^(yes|y|ok|okay|correct|confirmed|confirm)\b/i.test(body.trim())) {
+      try{ await env.DB.prepare("CREATE TABLE IF NOT EXISTS pending_confirmations (sender TEXT PRIMARY KEY, customer_code TEXT, lines_json TEXT, created_at TEXT DEFAULT CURRENT_TIMESTAMP)").run(); }catch(e){}
+      const pend = await env.DB.prepare("SELECT * FROM pending_confirmations WHERE sender=?").bind(sender).first();
+      if (pend) {
+        const plines = JSON.parse(pend.lines_json||"[]");
+        await saveBrandPrefs(env, cust.code, plines);
+        try{ await env.DB.prepare("UPDATE orders SET workflow_status='Confirmed', status='Confirmed', updated_at=CURRENT_TIMESTAMP WHERE id=(SELECT id FROM orders WHERE customer_code=? AND COALESCE(workflow_status,'New') NOT IN ('Billed','Delivered','Cancelled') ORDER BY id DESC LIMIT 1)").bind(cust.code).run(); }catch(e){}
+        await env.DB.prepare("DELETE FROM pending_confirmations WHERE sender=?").bind(sender).run();
+        await audit(env,"customer_confirmed_order","customer",cust.code,cust.code,"Customer replied YES; brands remembered");
+        await sendWhatsApp(env, sender, "Thank you, your order is confirmed. We have remembered your usual brands for next time.");
+        return;
+      }
+    }
+    const lines = await fillRememberedBrands(env, cust.code, await parseOrderAI(env, body));
     if (!lines.length) return;
     const matched = lines.filter(l => l.item !== "Unmatched item");
     const unmatched = lines.filter(l => l.item === "Unmatched item");
@@ -159,6 +182,7 @@ async function autoReply(env, message, body) {
     for (const l of matched) text += `\n- ${l.item}${l.subcategory ? " (" + l.subcategory + ")" : ""} x ${l.qty ?? "?"} ${l.unit}`;
     if (unmatched.length) text += `\n\nWe could not match: ${unmatched.map(l=>l.customer_text).join(", ")}. We will check this item and reply again shortly.`;
     text += "\n\nIs this correct? Please reply YES or tell us any correction.";
+    try{ await env.DB.prepare("CREATE TABLE IF NOT EXISTS pending_confirmations (sender TEXT PRIMARY KEY, customer_code TEXT, lines_json TEXT, created_at TEXT DEFAULT CURRENT_TIMESTAMP)").run(); await env.DB.prepare("INSERT INTO pending_confirmations(sender,customer_code,lines_json) VALUES(?,?,?) ON CONFLICT(sender) DO UPDATE SET customer_code=excluded.customer_code,lines_json=excluded.lines_json,created_at=CURRENT_TIMESTAMP").bind(sender,cust.code,JSON.stringify(matched)).run(); }catch(e){}
     await sendWhatsApp(env, sender, text);
   } catch(e) { await sysEvent(env,"error","auto_reply_failed","Automated reply failed: "+String(e&&e.message||e).slice(0,200)); }
 }
@@ -172,6 +196,8 @@ async function ensureTables(env) {
     env.DB.prepare("CREATE TABLE IF NOT EXISTS sender_codes (sender TEXT PRIMARY KEY, code TEXT UNIQUE, created_at TEXT DEFAULT CURRENT_TIMESTAMP)"),
     env.DB.prepare("CREATE TABLE IF NOT EXISTS orders (id INTEGER PRIMARY KEY AUTOINCREMENT, customer_code TEXT, raw_text TEXT, lines_json TEXT, status TEXT, created_at TEXT DEFAULT CURRENT_TIMESTAMP)"),
     env.DB.prepare("CREATE TABLE IF NOT EXISTS audit_log (id INTEGER PRIMARY KEY AUTOINCREMENT, action TEXT, entity TEXT, entity_id TEXT, customer_code TEXT, details TEXT, created_at TEXT DEFAULT CURRENT_TIMESTAMP)"),
+    env.DB.prepare("CREATE TABLE IF NOT EXISTS customer_brand_prefs (customer_code TEXT, item TEXT, subcategory TEXT, confirmed_at TEXT DEFAULT CURRENT_TIMESTAMP, PRIMARY KEY(customer_code,item))"),
+    env.DB.prepare("CREATE TABLE IF NOT EXISTS pending_confirmations (sender TEXT PRIMARY KEY, customer_code TEXT, lines_json TEXT, created_at TEXT DEFAULT CURRENT_TIMESTAMP)"),
     env.DB.prepare("CREATE TABLE IF NOT EXISTS system_events (id INTEGER PRIMARY KEY AUTOINCREMENT, level TEXT, kind TEXT, message TEXT, created_at TEXT DEFAULT CURRENT_TIMESTAMP)")
   ]);
 }
@@ -382,6 +408,7 @@ export default {
           if (!hit) { const words = l.customer_text.toLowerCase().replace(/[^a-z ]/g, " ").split(/\s+/).filter(w => w.length > 2 && !["pkt","box","case","nos","please","send","add"].includes(w)); let best = 0; for (const c of custom.results || []) { const score = words.filter(w => c.name.toLowerCase().includes(w.replace(/s$/, ""))).length; if (score > best) { best = score; hit = c; } } if (!best) hit = null; }
           if (hit) { l.item = hit.name; l.question = "Matched from catalogue - confirm exact variant"; }
         }
+        await fillRememberedBrands(env, data.customer || "", lines);
         for (const l of lines) {
           const row = await env.DB.prepare("SELECT default_rate FROM customer_rates WHERE customer_code=? AND item=? AND unit=?").bind(data.customer || "", l.item, l.unit).first();
           l.previous_rate = row ? row.default_rate : null; l.rate = l.previous_rate;
@@ -418,17 +445,17 @@ export default {
       }
       if (url.pathname === "/api/orders" && request.method === "POST") {
         const data = await request.json();
-        const status = data.lines.some(l => String(l.status).includes("Needs")) ? "Needs confirmation" : "Ready to review";
+        const status = data.lines.some(l => String(l.status).includes("Needs")) ? "Needs confirmation" : (data.lines.some(l=>l.status==="Confirmed") ? "Confirmed" : "Ready to review");
         let open = null;
         try { open = await env.DB.prepare("SELECT id,lines_json,workflow_status FROM orders WHERE customer_code=? AND COALESCE(workflow_status,'New') NOT IN ('Billed','Delivered','Cancelled') ORDER BY id DESC LIMIT 1").bind(data.customer).first(); } catch(e) {}
         let inserted;
         if (open) {
           let merged = []; try { merged = JSON.parse(open.lines_json || "[]"); } catch(e) {}
           for (const l of data.lines) { const ex = merged.find(m => m.item === l.item && m.unit === l.unit); if (ex && ex.qty != null && l.qty != null) ex.qty = Number(ex.qty) + Number(l.qty); else merged.push(l); }
-          await env.DB.prepare("UPDATE orders SET lines_json=?, raw_text=raw_text || ' | ' || ?, status=?, last_inbox_id=?, updated_at=CURRENT_TIMESTAMP WHERE id=?").bind(JSON.stringify(merged), data.text || "", status, data.inbox_id || 0, open.id).run();
+          await env.DB.prepare("UPDATE orders SET lines_json=?, raw_text=raw_text || ' | ' || ?, status=?, workflow_status=?, last_inbox_id=?, updated_at=CURRENT_TIMESTAMP WHERE id=?").bind(JSON.stringify(merged), data.text || "", status, status==="Ready to review"?"New":status, data.inbox_id || 0, open.id).run();
           inserted = { meta: { last_row_id: open.id } };
         } else {
-          try { await env.DB.prepare("ALTER TABLE orders ADD COLUMN last_inbox_id INTEGER DEFAULT 0").run(); } catch(e) {} inserted = await env.DB.prepare("INSERT INTO orders(customer_code,raw_text,lines_json,status,last_inbox_id) VALUES(?,?,?,?,?)").bind(data.customer, data.text || "", JSON.stringify(data.lines), status, data.inbox_id || 0).run();
+          try { await env.DB.prepare("ALTER TABLE orders ADD COLUMN last_inbox_id INTEGER DEFAULT 0").run(); } catch(e) {} try{await env.DB.prepare("ALTER TABLE orders ADD COLUMN workflow_status TEXT DEFAULT 'New'").run()}catch(e){} inserted = await env.DB.prepare("INSERT INTO orders(customer_code,raw_text,lines_json,status,workflow_status,last_inbox_id) VALUES(?,?,?,?,?,?)").bind(data.customer, data.text || "", JSON.stringify(data.lines), status, status==="Ready to review"?"New":status, data.inbox_id || 0).run();
         }
         for (const l of data.lines) {
           if (l.rate === null || l.rate === undefined || l.rate === "") continue;
@@ -440,6 +467,7 @@ export default {
           else
             await env.DB.prepare("UPDATE customer_rates SET last_rate=?,updated_at=CURRENT_TIMESTAMP WHERE customer_code=? AND item=? AND unit=?").bind(l.rate, data.customer, l.item, l.unit).run();
         }
+        await saveBrandPrefs(env, data.customer, data.lines.filter(l=>l.status==="Confirmed"));
         await audit(env, open ? "order_merged" : "order_created", "order", inserted.meta.last_row_id, data.customer, status+" · "+(data.lines||[]).length+" lines");
         return jsonCors({ saved_order_id: inserted.meta.last_row_id, status });
       }
