@@ -156,11 +156,10 @@ function App() {
           {!review ? <p>Open a customer from New Orders.</p> : <div className="card">
             <b>Company: {(labels[review.code] || review.code).split(' — ')[0]}</b> <button onClick={async()=>{const co=prompt('Company name (exact Tally ledger name):',(labels[review.code]||'').split(' — ')[0]);if(!co)return;const br=prompt('Branch:',(labels[review.code]||'').split(' — ')[1]||'');await fetch(API+'/api/customers',{method:'PATCH',headers:headers(),body:JSON.stringify({code:review.code,label:co,branch:br||''})});loadAll()}}>Edit company / Tally name</button>{(labels[review.code]||'').includes(' — ') && <span> · Branch: {(labels[review.code]).split(' — ')[1]}</span>}<span className="meta"> · {review.code}</span>
             <p className="meta">{review.open ? `Open order #${review.open.id} (${review.open.workflow_status}) — new items will be added to it.` : 'No open order — this will be a new order.'}</p>
-            <table><thead><tr><th>Item</th><th>Subcategory</th><th>Qty</th><th>Unit</th><th>Previous rate</th><th>Billing rate</th><th></th><th>Status</th></tr></thead>
+            <table><thead><tr><th>Item</th><th>Qty</th><th>Unit</th><th>Previous rate</th><th>Billing rate</th><th></th><th>Status</th></tr></thead>
             <tbody>{lines.map((l, i) => <tr key={i} className={l.status.includes('Needs') ? 'warn' : ''}>
               <td><b>{l.item}</b><br /><span className="meta">{l.customer_text}{l.pack_info ? ' · '+l.pack_info : ''}</span>
                 {l.item === 'Unmatched item' && <button onClick={() => addUnmatched(l.customer_text)}>Add to catalogue</button>}</td>
-              <td><input value={l.subcategory || ''} placeholder="Brand · size · GSM" onChange={e => { const n = [...lines]; n[i].subcategory = e.target.value; setLines(n) }} /></td>
               <td><input value={l.qty ?? ''} onChange={e => { const n = [...lines]; n[i].qty = parseFloat(e.target.value); setLines(n) }} /></td>
               <td>{l.unit}</td><td>{l.previous_rate ?? '—'}</td>
               <td><input value={l.rate ?? ''} onBlur={e => { const v = parseFloat(e.target.value); if (l.previous_rate != null && v !== l.previous_rate) { const n = [...lines]; n[i].store_default = confirm('Price changed. Store this updated price as the default for this customer?'); setLines(n) } }} onChange={e => { const n = [...lines]; n[i].rate = parseFloat(e.target.value); setLines(n) }} /></td>
