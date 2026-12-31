@@ -118,8 +118,8 @@ async function parseOrderAI(env, text) {
       const gj = await gr.json(); raw = gj?.candidates?.[0]?.content?.parts?.map(p=>p.text||"").join("") || "";
       if (!raw) throw new Error("gemini empty");
     } else {
-      for (const model of ["@cf/openai/gpt-oss-120b","@cf/meta/llama-3.3-70b-instruct-fp8-fast","@cf/meta/llama-3.1-8b-instruct"]) {
-        try { const out = await env.AI.run(model, { messages: [{ role: "user", content: prompt }], max_tokens: 800 });
+      for (const model of ["@cf/meta/llama-3.3-70b-instruct-fp8-fast","@cf/meta/llama-3.1-8b-instruct"]) {
+        try { const out = await Promise.race([env.AI.run(model, { messages: [{ role: "user", content: prompt }], max_tokens: 800 }), new Promise((_,rej)=>setTimeout(()=>rej(new Error("ai timeout")),9000))]);
           raw = typeof out === "string" ? out : (out.response || out.choices?.[0]?.message?.content || "");
           if (raw && raw.includes("[")) break; } catch(e) { raw=""; }
       }
