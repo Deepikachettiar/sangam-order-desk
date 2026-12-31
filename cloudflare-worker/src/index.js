@@ -109,7 +109,8 @@ async function parseOrderAI(env, text) {
   const fallback = parseOrder(text);
   if ((!env.AI && !env.GEMINI_API_KEY) || !text) return fallback;
   try {
-    const prompt = `You read wholesale office-supplies orders sent on WhatsApp in India. Split the message into order lines. Ignore greetings, filler, and identity lines like company name/branch/person name. For each line return item (standard product name), subcategory (brand, size like A4/A3, GSM, pages, colour, type - joined with " \u00b7 ", empty if none), qty (number or null), unit (nos/pkt/box/case/bundle/bottle/kg/ream/roll/can or empty), question (what staff must confirm, empty if clear). "200 pages 10 nos" means subcategory 200 pages, qty 10 nos. "5 pieces" means qty 5 nos. Reply ONLY with a JSON array, no other text. Message: ${JSON.stringify(text)}`;
+    let cand=""; try{ const words=[...new Set(text.toLowerCase().replace(/[^a-z0-9 ]/g," ").split(/\s+/).filter(x=>x.length>2))].slice(0,12); const rows=(await env.DB.prepare("SELECT name FROM catalogue_items").all()).results||[]; const scored=rows.map(r=>({n:r.name,s:words.filter(x=>r.name.toLowerCase().includes(x)).length})).filter(x=>x.s>0).sort((a,b)=>b.s-a.s).slice(0,40); cand=scored.map(x=>x.n).join(" | "); }catch(e){}
+    const prompt = `You read wholesale office-supplies orders sent on WhatsApp in India. Split the message into order lines. Ignore greetings, filler, and identity lines like company name/branch/person name. For each line return item (standard product name), subcategory (brand, size like A4/A3, GSM, pages, colour, type - joined with " \u00b7 ", empty if none), qty (number or null), unit (nos/pkt/box/case/bundle/bottle/kg/ream/roll/can or empty), question (what staff must confirm, empty if clear). "200 pages 10 nos" means subcategory 200 pages, qty 10 nos. "5 pieces" means qty 5 nos. Map item to the EXACT catalogue name from this candidate list when it matches (brand is part of item name, e.g. Chettiar tissue -> Chettiar Tissue Roll): ${cand}. Ignore stop words like hi, a new order, please send. Reply ONLY with a JSON array, no other text. Message: ${JSON.stringify(text)}`;
     let raw = "";
     if (env.GEMINI_API_KEY) {
       const model = env.GEMINI_MODEL || "gemini-2.5-flash-lite";
@@ -117,8 +118,11 @@ async function parseOrderAI(env, text) {
       const gj = await gr.json(); raw = gj?.candidates?.[0]?.content?.parts?.map(p=>p.text||"").join("") || "";
       if (!raw) throw new Error("gemini empty");
     } else {
-      const out = await env.AI.run("@cf/meta/llama-3.1-8b-instruct", { messages: [{ role: "user", content: prompt }], max_tokens: 800 });
-      raw = typeof out === "string" ? out : (out.response || "");
+      for (const model of ["@cf/openai/gpt-oss-120b","@cf/meta/llama-3.3-70b-instruct-fp8-fast","@cf/meta/llama-3.1-8b-instruct"]) {
+        try { const out = await env.AI.run(model, { messages: [{ role: "user", content: prompt }], max_tokens: 800 });
+          raw = typeof out === "string" ? out : (out.response || out.choices?.[0]?.message?.content || "");
+          if (raw && raw.includes("[")) break; } catch(e) { raw=""; }
+      }
     }
     const match = raw.match(/\[[\s\S]*\]/); if (!match) return fallback;
     const rows = JSON.parse(match[0]);
@@ -169,7 +173,19 @@ async function saveBrandPrefs(env, code, lines){
   try{ await env.DB.prepare("CREATE TABLE IF NOT EXISTS customer_brand_prefs (customer_code TEXT, item TEXT, subcategory TEXT, confirmed_at TEXT DEFAULT CURRENT_TIMESTAMP, PRIMARY KEY(customer_code,item))").run(); }catch(e){}
   for(const l of lines||[]){ if(l.item && l.item!=="Unmatched item" && l.subcategory) await env.DB.prepare("INSERT INTO customer_brand_prefs(customer_code,item,subcategory) VALUES(?,?,?) ON CONFLICT(customer_code,item) DO UPDATE SET subcategory=excluded.subcategory,confirmed_at=CURRENT_TIMESTAMP").bind(code,l.item,l.subcategory).run(); }
 }
+async function ocrImage(env, message) {
+  try {
+    const media = message.image || message.document || {}; if (!media.id || !env.AI) return "";
+    const meta = await (await fetch(`https://graph.facebook.com/v21.0/${media.id}`, {headers:{Authorization:`Bearer ${env.WHATSAPP_TOKEN}`}})).json();
+    if (!meta.url) return "";
+    const buf = await (await fetch(meta.url, {headers:{Authorization:`Bearer ${env.WHATSAPP_TOKEN}`}})).arrayBuffer();
+    const bytes = [...new Uint8Array(buf)];
+    const out = await env.AI.run("@cf/meta/llama-3.2-11b-vision-instruct", { image: bytes, prompt: "Read this order image exactly. List every item line with quantity and unit as written, one per line. Ignore logos and greetings. If handwritten, transcribe carefully.", max_tokens: 800 });
+    return (typeof out === "string" ? out : (out.response || "")).trim();
+  } catch(e) { await sysEvent(env,"warn","ocr_failed","Image OCR failed: "+String(e&&e.message||e).slice(0,150)); return ""; }
+}
 async function autoReply(env, message, body) {
+  if (message.type === "image" || message.type === "document") { const ocr = await ocrImage(env, message); if (ocr) body = ocr; }
   try {
     const sender = message.from; if (!sender || message.type !== "text") return;
     for (const col of ["label TEXT","branch TEXT","person TEXT","asked_company INTEGER DEFAULT 0"]) { try { await env.DB.prepare(`ALTER TABLE sender_codes ADD COLUMN ${col}`).run(); } catch(e) {} }
