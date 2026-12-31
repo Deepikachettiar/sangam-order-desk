@@ -158,7 +158,7 @@ function App() {
             <p className="meta">{review.open ? `Open order #${review.open.id} (${review.open.workflow_status}) — new items will be added to it.` : 'No open order — this will be a new order.'}</p>
             <table><thead><tr><th>Item</th><th>Subcategory</th><th>Qty</th><th>Unit</th><th>Previous rate</th><th>Billing rate</th><th></th><th>Status</th></tr></thead>
             <tbody>{lines.map((l, i) => <tr key={i} className={l.status.includes('Needs') ? 'warn' : ''}>
-              <td><b>{l.item}</b><br /><span className="meta">{l.customer_text}</span>
+              <td><b>{l.item}</b><br /><span className="meta">{l.customer_text}{l.pack_info ? ' · '+l.pack_info : ''}</span>
                 {l.item === 'Unmatched item' && <button onClick={() => addUnmatched(l.customer_text)}>Add to catalogue</button>}</td>
               <td><input value={l.subcategory || ''} placeholder="Brand · size · GSM" onChange={e => { const n = [...lines]; n[i].subcategory = e.target.value; setLines(n) }} /></td>
               <td><input value={l.qty ?? ''} onChange={e => { const n = [...lines]; n[i].qty = parseFloat(e.target.value); setLines(n) }} /></td>

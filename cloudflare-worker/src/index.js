@@ -126,6 +126,22 @@ async function sendWhatsApp(env, to, text) {
   return res.ok;
 }
 
+
+function addPackInfo(lines){
+  for(const l of lines){
+    const s=(l.item+" "+(l.subcategory||"")+" "+(l.customer_text||"")).toLowerCase(); const q=Number(l.qty)||0; l.pack_info="";
+    if(/bisleri/.test(s)&&l.unit==="case") l.pack_info="1 case = 24 bottles"+(q?` · ${q} case = ${q*24} bottles`:"");
+    else if(/copier paper a4|a4/.test(s)&&/copier|paper/.test(s)&&l.unit==="box") l.pack_info="1 box = 10 reams"+(q?` · ${q} box = ${q*10} reams`:"");
+    else if(/copier paper a3|a3/.test(s)&&/copier|paper|tnpl/.test(s)&&l.unit==="box") l.pack_info="1 box = 5 reams"+(q?` · ${q} box = ${q*5} reams`:"");
+    else if(/c-?fold/.test(s)&&l.unit==="box") l.pack_info="1 box = 20 packets"+(q?` · ${q} box = ${q*20} packets`:"");
+    else if(/tissue napkin/.test(s)&&l.unit==="bundle") l.pack_info="1 bundle = 30 packets"+(q?` · ${q} bundle = ${q*30} packets`:"");
+    else if(/paper cup/.test(s)){ l.pack_info="1 packet = 100 pieces"+(q&&l.unit==="pkt"?` · ${q} pkt = ${q*100} pieces`:""); if(!/\d+\s*ml/.test(s)){ l.question=((l.question||"")+" Confirm paper cup capacity (ml).").trim(); l.status="Needs confirmation"; } }
+    else if(/sugar|coffee|tea/.test(s)) l.pack_info="By weight — adjust to packet weight";
+    if(l.pack_info && l.question) l.question=l.question.replace(/Confirm (bottle size and )?bottles per case\/pkt\.?/i,"").replace(/Confirm packets per (box|bundle)\.?/i,"").replace(/Confirm brand, GSM, packets per box\.?/i,"Confirm brand and GSM.").trim();
+    if(l.status==="Needs confirmation" && !l.question && l.qty!=null && l.unit) l.status="Ready to review";
+  }
+  return lines;
+}
 async function fillRememberedBrands(env, code, lines){
   try{ await env.DB.prepare("CREATE TABLE IF NOT EXISTS customer_brand_prefs (customer_code TEXT, item TEXT, subcategory TEXT, confirmed_at TEXT DEFAULT CURRENT_TIMESTAMP, PRIMARY KEY(customer_code,item))").run(); }catch(e){}
   for(const l of lines){ if(!l.subcategory && l.item!=="Unmatched item"){ const r=await env.DB.prepare("SELECT subcategory FROM customer_brand_prefs WHERE customer_code=? AND item=?").bind(code,l.item).first(); if(r&&r.subcategory){ l.subcategory=r.subcategory; l.brand_source="remembered"; } else l.brand_source=""; } else if(l.subcategory) l.brand_source="customer"; }
@@ -174,12 +190,12 @@ async function autoReply(env, message, body) {
         return;
       }
     }
-    const lines = await fillRememberedBrands(env, cust.code, await parseOrderAI(env, body));
+    const lines = addPackInfo(await fillRememberedBrands(env, cust.code, await parseOrderAI(env, body)));
     if (!lines.length) return;
     const matched = lines.filter(l => l.item !== "Unmatched item");
     const unmatched = lines.filter(l => l.item === "Unmatched item");
     let text = `Namaste ${cust.label}${cust.branch ? " - " + cust.branch : ""}, Sangam Marketing Services received your order:`;
-    for (const l of matched) text += `\n- ${l.item}${l.subcategory ? " (" + l.subcategory + ")" : ""} x ${l.qty ?? "?"} ${l.unit}`;
+    for (const l of matched) text += `\n- ${l.item}${l.subcategory ? " (" + l.subcategory + ")" : ""} x ${l.qty ?? "?"} ${l.unit}${l.pack_info ? " ("+l.pack_info+")" : ""}`;
     if (unmatched.length) text += `\n\nWe could not match: ${unmatched.map(l=>l.customer_text).join(", ")}. We will check this item and reply again shortly.`;
     text += "\n\nIs this correct? Please reply YES or tell us any correction.";
     try{ await env.DB.prepare("CREATE TABLE IF NOT EXISTS pending_confirmations (sender TEXT PRIMARY KEY, customer_code TEXT, lines_json TEXT, created_at TEXT DEFAULT CURRENT_TIMESTAMP)").run(); await env.DB.prepare("INSERT INTO pending_confirmations(sender,customer_code,lines_json) VALUES(?,?,?) ON CONFLICT(sender) DO UPDATE SET customer_code=excluded.customer_code,lines_json=excluded.lines_json,created_at=CURRENT_TIMESTAMP").bind(sender,cust.code,JSON.stringify(matched)).run(); }catch(e){}
@@ -408,7 +424,7 @@ export default {
           if (!hit) { const words = l.customer_text.toLowerCase().replace(/[^a-z ]/g, " ").split(/\s+/).filter(w => w.length > 2 && !["pkt","box","case","nos","please","send","add"].includes(w)); let best = 0; for (const c of custom.results || []) { const score = words.filter(w => c.name.toLowerCase().includes(w.replace(/s$/, ""))).length; if (score > best) { best = score; hit = c; } } if (!best) hit = null; }
           if (hit) { l.item = hit.name; l.question = "Matched from catalogue - confirm exact variant"; }
         }
-        await fillRememberedBrands(env, data.customer || "", lines);
+        await fillRememberedBrands(env, data.customer || "", lines); addPackInfo(lines);
         for (const l of lines) {
           const row = await env.DB.prepare("SELECT default_rate FROM customer_rates WHERE customer_code=? AND item=? AND unit=?").bind(data.customer || "", l.item, l.unit).first();
           l.previous_rate = row ? row.default_rate : null; l.rate = l.previous_rate;
