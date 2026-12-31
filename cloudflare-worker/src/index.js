@@ -1,5 +1,5 @@
 const ALIASES = [
-  [/chettiar\s*tissue/i, "Chettiar Tissue Roll", ""],
+  [/chettiar\s*tissue/i, "Toilet Tissue Roll", ""],
   [/c\s*fold\s*tissue\s*chettiar|chettiar.*c\s*fold/i, "C Fold Tissue Chettiars", ""],
   [/mo[bp]\s*refill|dry\s*mop\s*refill/i, "Mop Refill", ""],
   [/toilet\s*tissue/i, "Toilet Tissue Roll", ""],
@@ -60,7 +60,7 @@ function splitOrderText(text) {
 
 function extractSpecs(raw) {
   const low = raw.toLowerCase(); const specs = [];
-  const brand = low.match(/\b(jk|tnpl|century|bilt|paperkraft|kangaro|doms|camlin|classmate|natraj|apsara|reynolds|cello|parker|uniball|pilot|faber[ -]?castell|staedtler|kokuyo|leitz| deli|maped)\b/i);
+  const brand = low.match(/\b(chettiar|jk|tnpl|century|bilt|paperkraft|kangaro|doms|camlin|classmate|natraj|apsara|reynolds|cello|parker|uniball|pilot|faber[ -]?castell|staedtler|kokuyo|leitz| deli|maped)\b/i);
   if (brand) specs.push(brand[1].toUpperCase() === "JK" || brand[1].toUpperCase() === "TNPL" ? brand[1].toUpperCase() : brand[1][0].toUpperCase() + brand[1].slice(1));
   const size = low.match(/\b(a3|a4|a5|legal|foolscap|b5)\b/i); if (size) specs.push(size[1].toUpperCase());
   const gsm = low.match(/(\d{2,3})\s*gsm/i); if (gsm) specs.push(gsm[1] + " GSM");
@@ -119,7 +119,7 @@ async function parseOrderAI(env, text) {
     return rows.map((r,idx) => {
       const seg = segs[idx] || segs.find(s=>String(r.item||"").toLowerCase().split(/\s+/).some(w=>w.length>3&&s.toLowerCase().includes(w))) || String(r.item||"");
       let item = String(r.item || "Unmatched item"), sub = String(r.subcategory || ""), q = String(r.question || "");
-      if (/chettiar\s*tissue/i.test(seg)) { item="Chettiar Tissue Roll"; sub=sub||"Chettiar"; q=""; }
+      if (/chettiar\s*tissue/i.test(seg)) { item="Toilet Tissue Roll"; sub="Chettiar"; q=""; }
       if (/mo[bp]\s*refill/i.test(seg)) { item="Mop Refill"; q=""; }
       return { customer_text: seg, item, subcategory: sub,
       qty: r.qty == null ? null : Number(r.qty), unit: String(r.unit || ""),
