@@ -1,4 +1,8 @@
 const ALIASES = [
+  [/chettiar\s*tissue/i, "Chettiar Tissue Roll", ""],
+  [/c\s*fold\s*tissue\s*chettiar|chettiar.*c\s*fold/i, "C Fold Tissue Chettiars", ""],
+  [/mo[bp]\s*refill|dry\s*mop\s*refill/i, "Mop Refill", ""],
+  [/toilet\s*tissue/i, "Toilet Tissue Roll", ""],
   [/besleri|bislary|bisleri/i, "Bisleri packaged drinking water", "Confirm bottle size and bottles per case/pkt"],
   [/white\s*bord\s*marketer|whiteboard\s*marker/i, "Whiteboard Marker", "Confirm colour and brand"],
   [/c\s*fold\s*tissue/i, "C-Fold Tissue", "Confirm packets per box"],
@@ -111,11 +115,16 @@ async function parseOrderAI(env, text) {
     const match = raw.match(/\[[\s\S]*\]/); if (!match) return fallback;
     const rows = JSON.parse(match[0]);
     if (!Array.isArray(rows) || !rows.length) return fallback;
-    return rows.map(r => ({
-      customer_text: text, item: String(r.item || "Unmatched item"), subcategory: String(r.subcategory || ""),
+    const segs = splitOrderText(text);
+    return rows.map((r,idx) => {
+      const seg = segs[idx] || segs.find(s=>String(r.item||"").toLowerCase().split(/\s+/).some(w=>w.length>3&&s.toLowerCase().includes(w))) || String(r.item||"");
+      let item = String(r.item || "Unmatched item"), sub = String(r.subcategory || ""), q = String(r.question || "");
+      if (/chettiar\s*tissue/i.test(seg)) { item="Chettiar Tissue Roll"; sub=sub||"Chettiar"; q=""; }
+      if (/mo[bp]\s*refill/i.test(seg)) { item="Mop Refill"; q=""; }
+      return { customer_text: seg, item, subcategory: sub,
       qty: r.qty == null ? null : Number(r.qty), unit: String(r.unit || ""),
-      status: r.question ? "Needs confirmation" : "Ready to review", question: String(r.question || "")
-    }));
+      status: q ? "Needs confirmation" : "Ready to review", question: q };
+    });
   } catch(e) { await sysEvent(env,"warn","ai_parse_fallback","AI order parsing failed; rule parser used"); return fallback; }
 }
 
@@ -195,7 +204,7 @@ async function autoReply(env, message, body) {
     if (!lines.length) return;
     const matched = lines.filter(l => l.item !== "Unmatched item");
     const unmatched = lines.filter(l => l.item === "Unmatched item");
-    let text = `Namaste ${cust.label}${cust.branch ? " - " + cust.branch : ""}, Sangam Marketing Services received your order:`;
+    const cleanCo = String(cust.label||"").replace(/^(company name|company|branch|name)\s*:\s*/i,"").split(/\s+branch\s*:/i)[0].trim(); let text = `Namaste ${cleanCo}, Sangam Marketing Services received your order:`;
     for (const l of matched) text += `\n- ${l.item}${l.subcategory ? " (" + l.subcategory + ")" : ""} x ${l.qty ?? "?"} ${l.unit}${l.pack_info ? " ("+l.pack_info+")" : ""}`;
     if (unmatched.length) text += `\n\nWe could not match: ${unmatched.map(l=>l.customer_text).join(", ")}. We will check this item and reply again shortly.`;
     text += "\n\nIs this correct? Please reply YES or tell us any correction.";
