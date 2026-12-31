@@ -18,6 +18,7 @@ function App() {
   const [review, setReview] = useState(null)
   const [lines, setLines] = useState([])
   const [toast, setToast] = useState('')
+  const [busy, setBusy] = useState('')
   const [items, setItems] = useState([])
   const [search, setSearch] = useState('')
   const [dateFilter, setDateFilter] = useState('All')
@@ -62,12 +63,12 @@ function App() {
   async function downloadBackup() { const r = await fetch(API + '/api/admin/export', { headers: headers() }); if (!r.ok) return alert('Backup failed'); const a = document.createElement('a'); a.href = URL.createObjectURL(await r.blob()); a.download = 'sangam-order-desk-backup-' + new Date().toISOString().slice(0,10) + '.json'; a.click() }
 
   async function openCustomer(code, rows) {
-    await loadAll()
+    setBusy(code); setTab('review'); setReview({ code, text: 'Reading order…', inboxId: null, open: openOrder(code) }); setLines([])
     const fresh = rows.filter(x => x.kind === 'text' && x.id > (processedMax[code] || 0))
     const use = fresh.length ? fresh : rows.filter(x => x.kind === 'text').slice(0, 1)
     const text = use.map(x => x.body).reverse().join('\n')
     const r = await fetch(API + '/api/parse', { method: 'POST', headers: headers(), body: JSON.stringify({ customer: code, text }) })
-    setLines([...new Map((await r.json()).map(l => [l.item + l.subcategory + l.qty + l.unit, l])).values()]); setReview({ code, text, inboxId: use[0]?.id, open: openOrder(code) }); setTab('review')
+    setBusy(''); setLines([...new Map((await r.json()).map(l => [l.item + l.subcategory + l.qty + l.unit, l])).values()]); setReview({ code, text, inboxId: use[0]?.id, open: openOrder(code) }); setTab('review')
     lastSeen.current = Math.max(0, ...inbox.map(x => x.id)); localStorage.setItem('sangamLastSeen', String(lastSeen.current))
   }
   async function saveOrder() {
@@ -135,7 +136,7 @@ function App() {
                 <button key={x.id} onClick={async () => { const r = await fetch(API + '/api/media/' + x.id, { headers: headers() }); window.open(URL.createObjectURL(await r.blob()), '_blank') }}>View photo</button>)}
               {rows.filter(x => x.kind === 'audio').map(x =>
                 <button key={x.id} onClick={async () => { const r = await fetch(API + '/api/transcribe', { method: 'POST', headers: headers(), body: JSON.stringify({ inbox_id: x.id }) }); const d = await r.json(); if (d.text) { const pr = await fetch(API + '/api/parse', { method: 'POST', headers: headers(), body: JSON.stringify({ customer: code, text: d.text }) }); setLines(await pr.json()); setReview({ code, text: d.text, inboxId: x.id }); setTab('review') } else alert('Transcription failed') }}>Transcribe voice</button>)}
-              <button onClick={() => openCustomer(code, rows)}>Open order</button>
+              <button onClick={() => openCustomer(code, rows)}>{busy===code?'Opening…':'Open order'}</button>
             </div>))}
         </>}
         {tab === 'orders' && <><h2>All Orders</h2>
@@ -144,7 +145,7 @@ function App() {
           <label>Status <select value={filter} onChange={e => setFilter(e.target.value)}>{['All', ...STATUSES, 'Unpaid', 'Paid'].map(f => <option key={f}>{f}</option>)}</select></label></div>
           <p className="meta">{filtered.length} orders</p>{filtered.length === 0 && <p>No orders match these filters. Change Date/Status above.</p>}{filtered.map(o => { const ls = JSON.parse(o.lines_json || '[]'); return (
             <div className="card" key={o.id} onClick={() => { setLines(ls); setReview({ code: o.customer_code, text: o.raw_text || '', inboxId: o.last_inbox_id }); setTab('review') }}>
-              <b>Order #{o.id}</b> · {labels[o.customer_code] || o.customer_code} <span className="meta">{new Date(o.created_at + 'Z').toLocaleString('en-IN', { timeZone: 'Asia/Kolkata' })} · {ls.length} items · Rs {ls.reduce((s,l) => s + (parseFloat(l.qty)||0)*(parseFloat(l.rate)||0), 0).toFixed(2)}</span> <button>Open order</button>
+              <b>Order #{o.id}</b> · {labels[o.customer_code] || o.customer_code} <span className="meta">{new Date(o.created_at + 'Z').toLocaleString('en-IN', { timeZone: 'Asia/Kolkata' })} · {ls.length} items · Rs {ls.reduce((s,l) => s + (parseFloat(l.qty)||0)*(parseFloat(l.rate)||0), 0).toFixed(2)}</span> <button>{busy===code?'Opening…':'Open order'}</button>
               <p>{ls.map(l => `${l.item}${l.subcategory ? ' (' + l.subcategory + ')' : ''} x ${l.qty ?? '?'} ${l.unit}`).join(', ')}</p>
               <label>Status <select value={o.workflow_status || 'New'} onClick={e => e.stopPropagation()} onChange={e => setStatus(o.id, 'workflow_status', e.target.value)}>
                 {STATUSES.map(s => <option key={s}>{s}</option>)}</select></label>
