@@ -434,6 +434,9 @@ export default {
           if (!hit) { const words = l.customer_text.toLowerCase().replace(/[^a-z ]/g, " ").split(/\s+/).filter(w => w.length > 2 && !["pkt","box","case","nos","please","send","add"].includes(w)); let best = 0; for (const c of custom.results || []) { const score = words.filter(w => c.name.toLowerCase().includes(w.replace(/s$/, ""))).length; if (score > best) { best = score; hit = c; } } if (!best) hit = null; }
           if (hit) { l.item = hit.name; l.question = "Matched from catalogue - confirm exact variant"; }
         }
+        for(const l of lines){ if(/chettiar\s*tissue/i.test(l.customer_text)){l.item="Toilet Tissue Roll";l.subcategory="Chettiar";l.question="";l.status="Ready to review";} if(/mo[bp]\s*refill/i.test(l.customer_text)){l.item="Mop Refill";l.question="";l.status="Ready to review";} }
+        const cleanLines = lines.filter(l=>!/^(a\s+)?new$/i.test(String(l.customer_text).trim()));
+        lines.length=0; lines.push(...cleanLines);
         await fillRememberedBrands(env, data.customer || "", lines); addPackInfo(lines);
         for (const l of lines) {
           const row = await env.DB.prepare("SELECT default_rate FROM customer_rates WHERE customer_code=? AND item=? AND unit=?").bind(data.customer || "", l.item, l.unit).first();
