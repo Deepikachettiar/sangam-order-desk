@@ -145,7 +145,7 @@ function App() {
           <label>Status <select value={filter} onChange={e => setFilter(e.target.value)}>{['All', ...STATUSES, 'Unpaid', 'Paid'].map(f => <option key={f}>{f}</option>)}</select></label></div>
           <p className="meta">{filtered.length} orders</p>{filtered.length === 0 && <p>No orders match these filters. Change Date/Status above.</p>}{filtered.map(o => { const ls = JSON.parse(o.lines_json || '[]'); return (
             <div className="card" key={o.id} onClick={() => { setLines(ls); setReview({ code: o.customer_code, text: o.raw_text || '', inboxId: o.last_inbox_id }); setTab('review') }}>
-              <b>Order #{o.id}</b> · {labels[o.customer_code] || o.customer_code} <span className="meta">{new Date(o.created_at + 'Z').toLocaleString('en-IN', { timeZone: 'Asia/Kolkata' })} · {ls.length} items · Rs {ls.reduce((s,l) => s + (parseFloat(l.qty)||0)*(parseFloat(l.rate)||0), 0).toFixed(2)}</span> <button>{busy===code?'Opening…':'Open order'}</button>
+              <b>Order #{o.id}</b> · {labels[o.customer_code] || o.customer_code} <span className="meta">{new Date(o.created_at + 'Z').toLocaleString('en-IN', { timeZone: 'Asia/Kolkata' })} · {ls.length} items · Rs {ls.reduce((s,l) => s + (parseFloat(l.qty)||0)*(parseFloat(l.rate)||0), 0).toFixed(2)}</span> <button>Open order</button>
               <p>{ls.map(l => `${l.item}${l.subcategory ? ' (' + l.subcategory + ')' : ''} x ${l.qty ?? '?'} ${l.unit}`).join(', ')}</p>
               <label>Status <select value={o.workflow_status || 'New'} onClick={e => e.stopPropagation()} onChange={e => setStatus(o.id, 'workflow_status', e.target.value)}>
                 {STATUSES.map(s => <option key={s}>{s}</option>)}</select></label>
