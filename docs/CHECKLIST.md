@@ -103,6 +103,7 @@
 - [ ] Secrets in Cloudflare/Meta secret storage only, never in code/chat
 - [ ] Customer phone numbers/GSTINs never in chat, memory or logs shown to Muse
 - [x] Duplicate-message protection (unique message_id, verified)
+- [x] D1 write-limit fix (2027-01-01): GET /api/items, /api/inbox, /api/orders, /api/admin/status are read-only (no seeding/inserts/ALTER on fetch or 15s poll); catalogue seeding only via explicit POST /api/admin/seed-catalogue (checks actually-missing names, batched, idempotent); UI loads catalogue once on open, poll refreshes inbox/orders only; backup export is POST. Mock-D1 tests: 0 writes across 12 GETs, seed inserted 633 then 0 on re-run.
 - [ ] Webhook signature verification — code live 2026-12-31, activates when Deepika adds META_APP_SECRET Worker secret
 - [x] Failed sends/parses recorded + visible in System tab (2026-12-31)
 - [ ] Automatic retry queue for failed sends

@@ -24,6 +24,7 @@ function App() {
   const [dateFilter, setDateFilter] = useState('All')
   const [customDate, setCustomDate] = useState('')
   const lastSeen = useRef(parseInt(localStorage.getItem('sangamLastSeen') || '0'))
+  const catalogueLoaded = useRef(false)
 
   const headers = () => session ? { 'Content-Type': 'application/json', 'Authorization': 'Bearer ' + session } : { 'Content-Type': 'application/json', 'x-dashboard-key': key }
   const labels = {}
@@ -38,7 +39,7 @@ function App() {
       fetch(API + '/api/orders', { headers: headers() })
     ])
     if (!a.ok) { setLoading(false); if (a.status === 401) { localStorage.removeItem('sangamSession'); localStorage.removeItem('sangamSessionExp'); setSession(''); setLoggedIn(false) } setToast('Session expired or wrong password — please login again'); return false }
-    setLoading(false); const rows = await a.json(); setInbox(rows); setOrders(await b.json()); setLoggedIn(true); fetch(API + '/api/items', { headers: headers() }).then(r => r.json()).then(setItems).catch(() => {})
+    setLoading(false); const rows = await a.json(); setInbox(rows); setOrders(await b.json()); setLoggedIn(true); loadCatalogue()
     const fresh = rows.filter(x => x.kind !== 'status' && x.id > lastSeen.current)
     if (fresh.length && loggedIn) {
       setToast('New order from ' + (labels[fresh[0].customer_code] || fresh[0].customer_code))
@@ -51,6 +52,14 @@ function App() {
   useEffect(() => { if (session && !loggedIn) loadAll() }, [session])
   useEffect(() => { if (!loggedIn) return; const t = setInterval(loadAll, 15000); return () => clearInterval(t) }, [loggedIn, session])
 
+  // Catalogue loads once when the dashboard opens; the 15s poll refreshes only inbox/orders.
+  // Reload happens only on explicit Refresh or after adding an item.
+  async function loadCatalogue(force = false) {
+    if (catalogueLoaded.current && !force) return
+    catalogueLoaded.current = true
+    try { const r = await fetch(API + '/api/items', { headers: headers() }); if (r.ok) setItems(await r.json()); else catalogueLoaded.current = false }
+    catch { catalogueLoaded.current = false }
+  }
   async function login(e) {
     e.preventDefault()
     const r = await fetch(API + '/api/session', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ key }) })
@@ -60,7 +69,7 @@ function App() {
   }
   function logout() { localStorage.removeItem('sangamKey'); localStorage.removeItem('sangamSession'); localStorage.removeItem('sangamSessionExp'); location.reload() }
   async function loadSystem() { const r = await fetch(API + '/api/admin/status', { headers: headers() }); if (r.ok) setSystem(await r.json()) }
-  async function downloadBackup() { const r = await fetch(API + '/api/admin/export', { headers: headers() }); if (!r.ok) return alert('Backup failed'); const a = document.createElement('a'); a.href = URL.createObjectURL(await r.blob()); a.download = 'sangam-order-desk-backup-' + new Date().toISOString().slice(0,10) + '.json'; a.click() }
+  async function downloadBackup() { const r = await fetch(API + '/api/admin/export', { method: 'POST', headers: headers() }); if (!r.ok) return alert('Backup failed'); const a = document.createElement('a'); a.href = URL.createObjectURL(await r.blob()); a.download = 'sangam-order-desk-backup-' + new Date().toISOString().slice(0,10) + '.json'; a.click() }
 
   async function openCustomer(code, rows) {
     setBusy(code); setTab('review'); setReview({ code, text: 'Reading order…', inboxId: null, open: openOrder(code) }); setLines([])
@@ -89,7 +98,7 @@ function App() {
     const category = prompt('Category:', 'Office Stationery') || ''
     const unit = prompt('Unit (nos/pkt/box/case/kg):', 'nos') || 'nos'
     const r = await fetch(API + '/api/items', { method: 'POST', headers: headers(), body: JSON.stringify({ name, category, subcategory: '', unit, aliases: text }) })
-    alert(r.ok ? 'Added to catalogue: ' + name : 'Could not add')
+    alert(r.ok ? 'Added to catalogue: ' + name : 'Could not add'); if (r.ok) loadCatalogue(true)
   }
 
   if (loading) return (<div className="login"><div><h1>Sangam Order Desk</h1><p>Loading your orders…</p></div></div>)
@@ -171,11 +180,11 @@ function App() {
             <button onClick={async () => { const summary = 'Namaste, Sangam Marketing Services received your order:\n' + lines.map(l => '- ' + l.item + (l.subcategory ? ' (' + l.subcategory + ')' : '') + ' x ' + (l.qty ?? '?') + ' ' + l.unit).join('\n') + '\nPlease confirm this is correct.'; if (!confirm('Send this WhatsApp message?\n\n' + summary)) return; const r = await fetch(API + '/api/reply', { method: 'POST', headers: headers(), body: JSON.stringify({ inbox_id: review.inboxId, text: summary }) }); alert(await r.text()) }}>Send confirmation on WhatsApp</button>
           </div>}
         </>}
-        {tab === 'catalogue' && <><h2>Catalogue ({items.length} items)</h2><div className="card"><b>Chettiar — Our Brand ({items.filter(x=>x.category.includes('Chettiar')).length})</b>{items.filter(x=>x.category.includes('Chettiar')).map((x,i)=><div key={i}>{x.name} · {x.subcategory} · {x.unit}</div>)}</div>
+        {tab === 'catalogue' && <><h2>Catalogue ({items.length} items)</h2><button onClick={() => loadCatalogue(true)}>Refresh catalogue</button><div className="card"><b>Chettiar — Our Brand ({items.filter(x=>x.category.includes('Chettiar')).length})</b>{items.filter(x=>x.category.includes('Chettiar')).map((x,i)=><div key={i}>{x.name} · {x.subcategory} · {x.unit}</div>)}</div>
           <input placeholder="Search items" value={search} onChange={e => setSearch(e.target.value)} />
           <div className="card"><b>Add new item</b><br />
             <input id="newItemName" placeholder="Item name" /><input id="newItemCat" placeholder="Category" /><input id="newItemSub" placeholder="Subcategory" /><input id="newItemUnit" placeholder="Unit (nos/pkt/box)" />
-            <button onClick={async () => { const name = document.getElementById('newItemName').value.trim(); if (!name) return alert('Enter item name'); const r = await fetch(API + '/api/items', { method: 'POST', headers: headers(), body: JSON.stringify({ name, category: document.getElementById('newItemCat').value, subcategory: document.getElementById('newItemSub').value, unit: document.getElementById('newItemUnit').value || 'nos', aliases: name }) }); alert(r.ok ? 'Added: ' + name : 'Could not add'); loadAll() }}>Add item</button></div>
+            <button onClick={async () => { const name = document.getElementById('newItemName').value.trim(); if (!name) return alert('Enter item name'); const r = await fetch(API + '/api/items', { method: 'POST', headers: headers(), body: JSON.stringify({ name, category: document.getElementById('newItemCat').value, subcategory: document.getElementById('newItemSub').value, unit: document.getElementById('newItemUnit').value || 'nos', aliases: name }) }); alert(r.ok ? 'Added: ' + name : 'Could not add'); if (r.ok) loadCatalogue(true) }}>Add item</button></div>
           {items.filter(x => (x.name + x.category + (x.subcategory||'')).toLowerCase().includes(search.toLowerCase())).slice(0, 200).map((x, i) =>
             <div className="card" key={i}><b>{x.name}</b> <span className="meta">{x.category} / {x.subcategory} · {x.unit}</span></div>)}</>}
         {tab === 'system' && <><h2>System</h2>
