@@ -27,7 +27,7 @@ const ALIASES = [
   [/glass\s*cleaner/i, "Glass Cleaner 5 Ltr", "Confirm size"],
   [/toilet\s*cleaner/i, "Harpic Power", "Confirm brand and size"],
   [/hand\s*wash|handwash/i, "HAND WASH REFIL", "Confirm brand and size"],
-  [/room\s*spray|aer\s*refill/i, "Room Freshner", "Confirm brand/fragrance and refill type"],
+  [/room\s*freshner|room\s*freshener/i, "Room Freshner", "Confirm brand/fragrance and refill type"],
   [/sugar/i, "Sugar", "Confirm packet weight"],
   [/wooden\s*spoon/i, "Wooden Spoon", "Confirm pack count"],
   [/voucher\s*file/i, "Voucher File", "Confirm exact file; photo orders need human check"],
@@ -38,18 +38,67 @@ const ALIASES = [
   [/both\s*cloth/i, "Two cleaning cloth types (from photo)", "Which two cloth types?"],
   [/stapler/i, "Stapler", "Confirm stapler type/size"],
   [/notebook|register|long book/i, "Notebook / Register", "Confirm pages and ruling"],
+  [/vim\s*gel|vim\b/i, "Vim Gel", "Confirm Vim size/type"],
+  [/godrej\s*aer|aer\s*(spray|refill)|room\s*spray/i, "Godrej Aer", "Confirm fragrance and spray/refill type"],
+  [/washroom\s*tissue|toilet\s*tissue/i, "Toilet Tissue Roll", "Confirm washroom tissue type/pack"],
   [/copier|paper/i, "Copier Paper", "Confirm brand, size, GSM"],
   [/water\s*bottles?/i, "Packaged Drinking Water", "Confirm brand and bottle size"]
 ];
-const UNIT_RE = /(\d+(?:\.\d+)?)\s*(?:x\s*)?(case|cases|box|boxes|pkt|pkts|packet|packets|nos|no|pieces|piece|pcs|bundle|bundles|bottle|bottles|can|roll|rolls|ream|reams|kg)\b/i;
+const UNIT_RE = /(\d+(?:\.\d+)?)\s*(?:x\s*)?(case|cases|box|boxes|pckt|pckts|pkt|pkts|packet|packets|pack|packs|nos|no|pieces|piece|pcs|bundle|bundles|bottle|bottles|can|cans|roll|rolls|ream|reams|kg|litre|litres|liter|liters|ltr|ltrs|spray|sprays|dozen|set|sets|pair|pairs)\b/i;
 
 
 function cleanOrderText(text) {
-  return String(text || "")
+  const raw = String(text || "")
     .replace(/^\s*\[image order\]\s*/i, "")
     .replace(/\[(?:image|document|audio|voice|video|message)(?: with caption)?\s*(?:received)?\s*[-—]\s*(?:human check|image reading failed, check photo)(?:\s*-\s*media id stored)?\]\s*/gi, "")
-    .replace(/\[image with caption[^\]]*\]\s*/gi, "")
-    .trim();
+    .replace(/\[image with caption[^\]]*\]\s*/gi, "");
+  // OCR artefacts must never become order rows: headings, markdown,
+  // standalone line numbers and standalone [unclear] lines are dropped;
+  // leading "1." / "2)" numbering is stripped from real lines.
+  const out = [];
+  for (let line of raw.split(/\r?\n/)) {
+    line = line.replace(/\*\*/g, "").replace(/^\s*#{1,6}\s*/, "").trim();
+    if (!line) continue;
+    if (/^(corrected\s+)?(transcription|transcript|order lines|order list|items|draft transcription|verified transcription)\s*:?$/i.test(line)) continue;
+    if (/^\d{1,3}\s*[.)\]:-]?$/.test(line)) continue;
+    if (/^\[?unclear\]?$/i.test(line)) continue;
+    line = line.replace(/^\d{1,3}\s*[.)]\s+/, "").replace(/^[-•*]\s+/, "").trim();
+    if (!line || /^\[?unclear\]?$/i.test(line)) continue;
+    out.push(line);
+  }
+  return out.join("\n").trim();
+}
+function isOcrArtefact(x) {
+  const t = String(x || "").replace(/\*\*/g, "").trim();
+  return !t || /^(corrected\s+)?(transcription|transcript|order lines|order list|items)\s*:?$/i.test(t)
+    || /^\d{1,3}\s*[.)\]:-]?$/.test(t) || /^\[?unclear\]?$/i.test(t);
+}
+// Category guardrails: a fuzzy/AI match from the wrong category is worse
+// than unmatched. Reject it to Needs-confirmation instead of wrong item.
+function applyCategoryGuard(lines) {
+  const rules = [
+    [/elaichi|cardamom|spice/i, /marker|pen|pencil|file|folder|tissue|aer|fresh/i, "spice/pantry"],
+    [/vim|dishwash|detergent/i, /aer|fresh|marker|file|folder|tissue/i, "cleaning"],
+    [/tissue|napkin/i, /file|folder|marker|pen\b/i, "tissue"],
+    [/paper\s*(glass|cup|plate)/i, /garbage|marker|file|folder/i, "paper cup/plate"],
+    [/phenyl|harpic|soap|hand\s*wash|handwash|cleaner/i, /aer|fresh|marker|file|folder/i, "cleaning"],
+  ];
+  for (const l of lines || []) {
+    const t = String(l.customer_text || ""), item = String(l.item || "");
+    if (!t || !item || item === "Unmatched item") continue;
+    let bad = null;
+    for (const [cust, itemBad, cat] of rules) if (cust.test(t) && itemBad.test(item)) { bad = cat; break; }
+    if (!bad && /garbage/i.test(item) && !/garbage/i.test(t)) bad = "garbage cover";
+    if (!bad && /marker/i.test(item) && !/marker|marketer/i.test(t)) bad = "marker";
+    if (!bad && /\b(files?|folders?)\b/i.test(item) && !/file|folder/i.test(t)) bad = "file/folder";
+    if (!bad && /\baer\b|freshner|freshener/i.test(item) && !/aer|spray|fresh/i.test(t)) bad = "freshener";
+    if (bad) {
+      l.item = "Unmatched item"; l.subcategory = "";
+      l.status = "Needs confirmation";
+      l.question = "Which Sangam product is this? (wrong-category match rejected)";
+    }
+  }
+  return lines;
 }
 function normLine(x){return String(x||"").toLowerCase().replace(/[^a-z0-9 ]/g," ").replace(/\s+/g," ").trim()}
 function dedupeKey(x){return normLine(x).split(" ").map(w=>w.length>3&&w.endsWith("s")&&!w.endsWith("ss")?w.slice(0,-1):w).join(" ")}
@@ -76,7 +125,7 @@ function splitOrderText(text) {
   // further split a part containing two quantity+unit groups
   const out = [];
   for (const part of parts) {
-    const hits = [...part.matchAll(/(\d+(?:\.\d+)?)\s*(case|cases|box|boxes|pkt|pkts|packet|packets|nos|bundle|bundles|bottle|bottles|can|roll|rolls|ream|reams|kg)\b/gi)];
+    const hits = [...part.matchAll(/(\d+(?:\.\d+)?)\s*(case|cases|box|boxes|pckt|pckts|pkt|pkts|packet|packets|pack|packs|nos|bundle|bundles|bottle|bottles|can|cans|roll|rolls|ream|reams|kg|litre|litres|ltr|spray|sprays|dozen)\b/gi)];
     if (hits.length > 1) {
       let start = 0;
       for (let i=1;i<hits.length;i++) {
@@ -89,7 +138,7 @@ function splitOrderText(text) {
       out.push(part.slice(start).trim());
     } else out.push(part);
   }
-  return out.filter(Boolean);
+  return out.filter(x => x && !isOcrArtefact(x));
 }
 
 
@@ -111,7 +160,7 @@ function parseOrder(text) { text = cleanOrderText(text); if(!text) return [];
   const lines = [];
   for (const raw0 of splitOrderText(text)) {
     const raw = raw0.trim().replace(/^[-•\s]+/, "");
-    if (!raw || /^(a\s+)?new( order)?$/i.test(raw) || /^order$/i.test(raw) || /^test order/i.test(raw) || /^hi+\.?$/i.test(raw) || /^(company name|branch|name|my name)\s*:/i.test(raw)) continue;
+    if (!raw || isOcrArtefact(raw) || /^(a\s+)?new( order)?$/i.test(raw) || /^order$/i.test(raw) || /^test order/i.test(raw) || /^hi+\.?$/i.test(raw) || /^(company name|branch|name|my name)\s*:/i.test(raw)) continue;
     const low = raw.toLowerCase();
     const colours = [...low.matchAll(/(red|black|blue|green)\s*=\s*(\d+(?:\.\d+)?)/g)];
     if (colours.length && /marker|marketer/.test(low)) {
@@ -121,7 +170,7 @@ function parseOrder(text) { text = cleanOrderText(text); if(!text) return [];
     const m = raw.match(/(\d+(?:\.\d+)?)\s*(nos|no|pieces|piece|pcs)\b/i) || raw.match(UNIT_RE) || raw.match(/(?:add|send)\s+(\d+(?:\.\d+)?)\b/i);
     const qty = m ? Number(m[1]) : null;
     let unit = m && m[2] ? m[2].toLowerCase() : (m ? "nos" : "");
-    unit = ({ cases: "case", boxes: "box", pkts: "pkt", packets: "pkt", packet: "pkt", bundles: "bundle", bottles: "bottle", rolls: "roll", reams: "ream", no: "nos", pieces: "nos", piece: "nos", pcs: "nos" })[unit] || unit;
+    unit = ({ cases: "case", boxes: "box", pckt: "pkt", pckts: "pkt", pkts: "pkt", packets: "pkt", packet: "pkt", pack: "pkt", packs: "pkt", bundles: "bundle", bottles: "bottle", cans: "can", rolls: "roll", reams: "ream", litres: "litre", liter: "litre", liters: "litre", ltr: "litre", ltrs: "litre", sprays: "spray", sets: "set", pairs: "pair", no: "nos", pieces: "nos", piece: "nos", pcs: "nos" })[unit] || unit;
     let item = null, question = "";
     for (const [re, standard, q] of ALIASES) if (re.test(raw)) { item = standard; question = q; break; }
     if (item && item.includes("Bisleri")) {
@@ -135,7 +184,7 @@ function parseOrder(text) { text = cleanOrderText(text); if(!text) return [];
     if (question) status = "Needs confirmation";
     lines.push({ customer_text: raw, item, subcategory: item === 'Chettiar Tissue Roll' ? '' : extractSpecs(raw), qty, unit, status, question });
   }
-  return lines;
+  return applyCategoryGuard(lines);
 }
 
 
@@ -187,7 +236,7 @@ async function parseOrderAIChunk(env, text) {
   if ((!env.AI && !env.GEMINI_API_KEY) || !text) return fallback;
   try {
     let cand=""; try{ const words=[...new Set(text.toLowerCase().replace(/[^a-z0-9 ]/g," ").split(/\s+/).filter(x=>x.length>2))].slice(0,40); const rows=(await env.DB.prepare("SELECT name FROM catalogue_items").all()).results||[]; const scored=rows.map(r=>({n:r.name,s:words.filter(x=>r.name.toLowerCase().includes(x)).length})).filter(x=>x.s>0).sort((a,b)=>b.s-a.s).slice(0,40); cand=scored.map(x=>x.n).join(" | "); }catch(e){}
-    const prompt = `You read wholesale office-supplies orders sent on WhatsApp in India. Split the message into order lines. Ignore greetings, filler, and identity lines like company name/branch/person name. For each line return customer_text (exact original line), item (standard product name), subcategory (brand, size like A4/A3, GSM, pages, colour, type - joined with " \u00b7 ", empty if none), qty (number or null), unit (nos/pkt/box/case/bundle/bottle/kg/ream/roll/can or empty), question (what staff must confirm, empty if clear). "200 pages 10 nos" means subcategory 200 pages, qty 10 nos. "5 pieces" means qty 5 nos. Map item to the EXACT catalogue name from this candidate list when it matches (brand is part of item name, e.g. Chettiar tissue -> Chettiar Tissue Roll): ${cand}. Ignore stop words like hi, a new order, please send. Reply ONLY with a JSON array, no other text. Message: ${JSON.stringify(text)}`;
+    const prompt = `You read wholesale office-supplies orders sent on WhatsApp in India. Split the message into order lines. Ignore greetings, filler, and identity lines like company name/branch/person name. For each line return customer_text (exact original line), item (standard product name), subcategory (brand, size like A4/A3, GSM, pages, colour, type - joined with " \u00b7 ", empty if none), qty (number or null), unit (nos/pkt/box/case/bundle/bottle/kg/litre/spray/ream/roll/can or empty; pckt means pkt, 5 Sprays means qty 5 unit spray, 5 Litre means qty 5 unit litre). Never return rows for headings like Corrected Transcription, line numbers, or [unclear] alone. Never match across categories: elaichi is pantry not marker, Vim is cleaning not Aer freshener, tissue is not files/folders, paper glasses are not garbage covers, question (what staff must confirm, empty if clear). "200 pages 10 nos" means subcategory 200 pages, qty 10 nos. "5 pieces" means qty 5 nos. Map item to the EXACT catalogue name from this candidate list when it matches (brand is part of item name, e.g. Chettiar tissue -> Chettiar Tissue Roll): ${cand}. Ignore stop words like hi, a new order, please send. Reply ONLY with a JSON array, no other text. Message: ${JSON.stringify(text)}`;
     let raw = "";
     if (env.GEMINI_API_KEY) {
       const model = env.GEMINI_MODEL || "gemini-2.5-flash-lite";
@@ -206,15 +255,19 @@ async function parseOrderAIChunk(env, text) {
     if (!Array.isArray(rows) || !rows.length) return fallback;
     if (fallback.length >= 5 && rows.length < Math.ceil(fallback.length * 0.7)) return fallback;
     const segs = splitOrderText(text).filter(s=>!/^(a\s+)?new order$/i.test(s.trim()));
-    return orderLinesBySource(applyTissueGuard(rows.map((r,idx) => {
+    return orderLinesBySource(applyCategoryGuard(applyTissueGuard(rows.filter(r=>!isOcrArtefact(r.customer_text||r.item)).map((r,idx) => {
       const seg = String(r.customer_text || "").trim() || segs[idx] || segs.find(s=>String(r.item||"").toLowerCase().split(/\s+/).some(w=>w.length>3&&s.toLowerCase().includes(w))) || String(r.item||"");
       let item = String(r.item || "Unmatched item"), sub = String(r.subcategory || ""), q = String(r.question || "");
       if (/chettiar\s*tissue/i.test(seg)) { item="Chettiar Tissue Roll"; sub=""; q=""; }
       if (/mo[bp]\s*refill/i.test(seg)) { item="Mop Refill"; q=""; }
+      let qty = r.qty == null ? null : Number(r.qty), unit = String(r.unit || "").toLowerCase();
+      const um = seg.match(UNIT_RE);
+      if ((qty == null || !unit) && um) { qty = Number(um[1]); unit = ({pckt:"pkt",pckts:"pkt",pkts:"pkt",packet:"pkt",packets:"pkt",pack:"pkt",packs:"pkt",cases:"case",boxes:"box",bundles:"bundle",bottles:"bottle",cans:"can",rolls:"roll",reams:"ream",litres:"litre",ltr:"litre",sprays:"spray",no:"nos",pieces:"nos",pcs:"nos"})[um[2].toLowerCase()] || um[2].toLowerCase(); }
+      if (qty == null || !unit) q = (q + " Quantity/unit missing.").trim();
       return { customer_text: seg, item, subcategory: sub,
-      qty: r.qty == null ? null : Number(r.qty), unit: String(r.unit || ""),
+      qty, unit,
       status: q ? "Needs confirmation" : "Ready to review", question: q };
-    })), text);
+    }))), text);
   } catch(e) { await sysEvent(env,"warn","ai_parse_fallback","AI order parsing failed; rule parser used"); return fallback; }
 }
 
@@ -256,12 +309,12 @@ async function parseWithCatalogue(env, customer, text) {
   try { custom = await env.DB.prepare("SELECT name,aliases FROM catalogue_items").all(); } catch(e) {}
   for (const l of lines) if (l.item === "Unmatched item") {
     let hit = (custom.results || []).find(c => [c.name, ...(c.aliases || "").split(",")].some(a => a.trim().length > 2 && normLine(l.customer_text).includes(normLine(a))));
-    if (!hit) { const words = normLine(l.customer_text).split(/\s+/).filter(w => w.length > 2 && !["pkt","box","case","nos","please","send","add","check","human","image","received","media","stored"].includes(w)); let best = 0; for (const c of custom.results || []) { const score = words.filter(w => normLine(c.name).includes(w.replace(/s$/, ""))).length; if (score > best) { best = score; hit = c; } } if (!best) hit = null; }
+    if (!hit) { const words = normLine(l.customer_text).split(/\s+/).filter(w => w.length >= 4 && !["pkt","box","case","nos","please","send","add","check","human","image","received","media","stored","unclear","corrected"].includes(w)); let best = 0; for (const c of custom.results || []) { const cwords = normLine(c.name).split(/\s+/); const score = words.filter(w => cwords.some(cw => cw === w || cw === w.replace(/s$/,"") || w === cw.replace(/s$/,""))).length; if (score > best) { best = score; hit = c; } } if (!best) hit = null; }
     if (hit) { l.item = hit.name; l.question = "Matched from catalogue - confirm exact variant"; l.status = "Needs confirmation"; }
   }
   for(const l of lines){ if(/chettiar\s*tissue/i.test(l.customer_text)){l.item="Chettiar Tissue Roll";l.subcategory="";l.question="";l.status="Ready to review";} if(/mo[bp]\s*refill/i.test(l.customer_text)){l.item="Mop Refill";l.question="";l.status="Ready to review";} }
-  applyTissueGuard(lines, (custom.results || []).map(c => c.name));
-  const ordered = orderLinesBySource(lines, text).filter(l=>!/^(a\s+)?new$/i.test(String(l.customer_text).trim()) && cleanOrderText(l.customer_text));
+  applyCategoryGuard(applyTissueGuard(lines, (custom.results || []).map(c => c.name)));
+  const ordered = orderLinesBySource(lines, text).filter(l=>!isOcrArtefact(l.customer_text) && !/^(a\s+)?new$/i.test(String(l.customer_text).trim()) && cleanOrderText(l.customer_text));
   try { await fillRememberedBrands(env, customer || "", ordered); } catch(e) {}
   addPackInfo(ordered);
   for (const l of ordered) {
@@ -320,7 +373,7 @@ async function runVisionChain(env, dataUrl, prompt, timeoutMs = 35000) {
   if (!first) return { text: "", error: "Image reading failed on all vision models (" + errors.join("; ") + ")", model: "" };
   // Pass 2: a different model checks the transcript against the photo.
   const verifier = VISION_MODELS.find(m => m !== first.model);
-  const verifyPrompt = "You are verifying a transcription of a wholesale order photo. Compare the draft below against the photo LINE BY LINE, top to bottom. Output the corrected transcription only: every order line on its own line, in photo order, preserving item wording, brand/size, quantity and unit exactly. Add any line the draft missed, remove any line not in the photo, fix misread quantities/units, keep [corrected] for crossed-out corrections, and mark anything you cannot read confidently with [unclear] instead of guessing. Ignore logos, greetings, company/branch/person identity lines and page numbers. No headings or explanation.\n\nDraft transcription:\n" + first.text;
+  const verifyPrompt = "You are verifying a transcription of a wholesale order photo. Compare the draft below against the photo LINE BY LINE, top to bottom. Output the corrected transcription only: every order line on its own line, in photo order, preserving item wording, brand/size, quantity and unit exactly. Add any line the draft missed, remove any line not in the photo, fix misread quantities/units, keep [corrected] for crossed-out corrections, and mark anything you cannot read confidently with [unclear] instead of guessing. Ignore logos, greetings, company/branch/person identity lines and page numbers. Output ONLY plain order lines: NO heading (never write Corrected Transcription), NO line numbers, NO markdown/bullets, [unclear] only inline after the unclear word, never alone.\n\nDraft transcription:\n" + first.text;
   try {
     const verified = cleanOrderText(visionText(await runVisionModel(env, verifier, dataUrl, verifyPrompt, timeoutMs)));
     if (verified) return { text: verified, error: "", model: first.model + " + verify:" + verifier };
@@ -344,7 +397,7 @@ async function ocrImageDetailed(env, message) {
     const buf = await fileRes.arrayBuffer();
     const mime = (fileRes.headers.get("content-type") || meta.mime_type || "image/jpeg").split(";")[0];
     const dataUrl = "data:" + mime + ";base64," + bytesToBase64(new Uint8Array(buf));
-    const prompt = "Transcribe this wholesale order photo EXACTLY, line by line, top to bottom. Do NOT summarise, merge, skip or invent items. Output EVERY handwritten/printed order line on its own line, preserving the original order, item wording, brand/size, quantity and unit exactly as written. Include long lists in full (20+ lines if present). If a quantity/unit is crossed out and corrected, write the corrected value and add [corrected]. If a word or quantity is unclear, write your best reading followed by [unclear]. Ignore logos, greetings, company/branch/person identity lines and page numbers. Output only the transcribed order lines, no headings or explanation.";
+    const prompt = "Transcribe this wholesale order photo EXACTLY, line by line, top to bottom. Do NOT summarise, merge, skip or invent items. Output EVERY handwritten/printed order line on its own line, preserving the original order, item wording, brand/size, quantity and unit exactly as written. Include long lists in full (20+ lines if present). If a quantity/unit is crossed out and corrected, write the corrected value and add [corrected]. If a word or quantity is unclear, write your best reading followed by [unclear]. Ignore logos, greetings, company/branch/person identity lines and page numbers. Output ONLY plain order lines: NO heading, NO line numbers, NO markdown/bullets, [unclear] only inline after the unclear word, never alone, no explanation.";
     const { text, error, model } = await runVisionChain(env, dataUrl, prompt);
     if (!text) return fail(error || "Vision models returned no text");
     return { text, error:"", model };
@@ -613,7 +666,7 @@ export default {
   async fetch(request, env) {
     const url = new URL(request.url);
     if (request.method === "OPTIONS") return new Response(null,{headers:CORS});
-    if (url.pathname === "/health") return Response.json({ status: "ok", service: "Sangam Order Desk", version: "2027-01-01-vision-fallback", webhook_signature_configured: !!env.META_APP_SECRET, whatsapp_sending_configured: !!(env.WHATSAPP_TOKEN && env.WHATSAPP_PHONE_ID), ai_configured: !!(env.AI||env.GEMINI_API_KEY), ai_provider: env.GEMINI_API_KEY ? "gemini" : "cloudflare-vision-chain", session_hours: SESSION_HOURS });
+    if (url.pathname === "/health") return Response.json({ status: "ok", service: "Sangam Order Desk", version: "2027-01-01-ocr-parse-guard", webhook_signature_configured: !!env.META_APP_SECRET, whatsapp_sending_configured: !!(env.WHATSAPP_TOKEN && env.WHATSAPP_PHONE_ID), ai_configured: !!(env.AI||env.GEMINI_API_KEY), ai_provider: env.GEMINI_API_KEY ? "gemini" : "cloudflare-vision-chain", session_hours: SESSION_HOURS });
     if (url.pathname === "/" || url.pathname === "/website") return new Response("<!doctype html>\n<html lang=\"en\"><head><meta charset=\"utf-8\"><meta name=\"viewport\" content=\"width=device-width,initial-scale=1\">\n<title>Sangam Marketing Services | Office Supplies Wholesale Bengaluru</title>\n<meta name=\"description\" content=\"Sangam Marketing Services supplies office stationery, computer consumables, housekeeping, packing and pantry materials to businesses in Bengaluru.\">\n<style>body{font-family:Arial,sans-serif;margin:0;color:#17365d;line-height:1.6}header,main,footer{max-width:900px;margin:auto;padding:32px 20px}h1{font-size:42px;margin:8px 0}.tag{color:#3f69af;font-weight:bold}.grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(220px,1fr));gap:16px}.card{border:1px solid #d9eaf7;border-radius:14px;padding:18px}footer{background:#f4f8fc;max-width:none}footer div{max-width:900px;margin:auto}.todo{background:#fff2cc;padding:12px;border-radius:10px}</style></head>\n<body><header><p class=\"tag\">The Stationery World</p><h1>Sangam Marketing Services</h1><p>Wholesale supplier of office stationery, computer consumables, housekeeping, packing and pantry materials for businesses in Bengaluru.</p><p><strong>Original \u00b7 Honest \u00b7 Prompt Service</strong></p></header>\n<main><h2>What we supply</h2><div class=\"grid\">\n<section class=\"card\"><h3>Office Stationery</h3><p>Copier paper, pens, markers, files, folders, tapes, registers and desk essentials.</p></section>\n<section class=\"card\"><h3>Computer Consumables</h3><p>Toner, cartridges, storage media and computer accessories.</p></section>\n<section class=\"card\"><h3>Housekeeping</h3><p>Tissues, cleaning chemicals, cloths, mops, bins and hygiene supplies.</p></section>\n<section class=\"card\"><h3>Pantry</h3><p>Tea, coffee, packaged drinking water, biscuits, cups and pantry essentials.</p></section>\n<section class=\"card\"><h3>Packing Materials</h3><p>Wrap, covers, strapping and packing tools.</p></section>\n<section class=\"card\"><h3>Own Brands</h3><p>Quality products supplied through Sangam at optimised cost.</p></section></div>\n<h2>Contact</h2><p>Phone: <a href=\"tel:+919341236418\">+91 93412 36418</a></p><p class=\"todo\">Public business address and email to be copied from Meta before publishing, as approved by Deepika. WhatsApp ordering number is different and will be added after WhatsApp setup.</p></main>\n<footer><div><strong>Sangam Marketing Services</strong><br>Bengaluru, Karnataka, India</div></footer></body></html>\n", { headers: { "content-type": "text/html; charset=utf-8" } });
     if (url.pathname === "/privacy") return new Response(`<!doctype html><title>Sangam Order Desk Privacy Policy</title><main style="font-family:Arial;max-width:760px;margin:40px auto;line-height:1.6"><h1>Sangam Order Desk Privacy Policy</h1><p>Effective 27 December 2026.</p><p>Sangam Marketing Services uses Sangam Order Desk to receive and process WhatsApp order messages sent to Sangam, including message content, sender phone number/profile details provided by WhatsApp, order details and billing/rate history needed to fulfil orders and payment follow-up.</p><p>Data is used only to process orders, clarify items, prepare bills, provide service and meet legal/accounting duties. Data is not sold. Access is limited to authorised Sangam personnel and service providers needed to operate messaging/hosting.</p><p>Data is retained while needed for orders, accounts and legal records, then deleted or anonymised where practical. Customers may contact Sangam Marketing Services on +91 93412 36418 to request access, correction or deletion subject to legal/accounting retention.</p></main>`, { headers: { "content-type": "text/html; charset=utf-8" } });
     if (url.pathname === "/" || url.pathname === "/dashboard") return new Response(DASHBOARD, { headers: { "content-type": "text/html; charset=utf-8" } });
@@ -632,7 +685,7 @@ export default {
         const one = async q => { try { return await env.DB.prepare(q).first(); } catch(e) { return null; } };
         const many = async q => { try { return (await env.DB.prepare(q).all()).results || []; } catch(e) { return []; } };
         return jsonCors({
-          status: "ok", version: "2027-01-01-vision-fallback",
+          status: "ok", version: "2027-01-01-ocr-parse-guard",
           config: { webhook_signature_configured: !!env.META_APP_SECRET, whatsapp_sending_configured: !!(env.WHATSAPP_TOKEN && env.WHATSAPP_PHONE_ID), ai_configured: !!(env.AI||env.GEMINI_API_KEY), ai_provider: env.GEMINI_API_KEY ? "gemini" : "cloudflare-vision-chain", session_hours: SESSION_HOURS },
           counts: {
             inbox_messages: (await one("SELECT COUNT(*) AS n FROM inbox"))?.n ?? null,
@@ -837,4 +890,4 @@ export default {
   }
 };
 
-export { parseOrder, parseOrderAI, applyTissueGuard, orderLinesBySource, splitOrderText, cleanOrderText, combineCaptionOcr, mergeExistingWithOcr, runVisionChain, VISION_MODELS };
+export { parseOrder, parseOrderAI, applyTissueGuard, applyCategoryGuard, isOcrArtefact, orderLinesBySource, splitOrderText, cleanOrderText, combineCaptionOcr, mergeExistingWithOcr, runVisionChain, VISION_MODELS };

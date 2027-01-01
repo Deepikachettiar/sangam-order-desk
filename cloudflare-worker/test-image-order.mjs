@@ -134,3 +134,32 @@ const dead = await runVisionChain(deadEnv, 'data:image/jpeg;base64,AAAA', 'x')
 ok(!dead.text && /all vision models/.test(dead.error), 'all vision fail -> clear error')
 ok(combineCaptionOcr('tissue roll 5 nos', 'Tissue rolls 5 nos\nMop refill 2 nos')==='Tissue rolls 5 nos\nMop refill 2 nos', 'tissue rolls/roll deduped')
 console.log(pass + ' checks passed (with vision chain)')
+
+// Two-pass OCR artefact regression (34 rows in Deepika's tab): heading +
+// line numbers 1-15 became unmatched rows; wrong-category matches.
+import { applyCategoryGuard, isOcrArtefact } from './src/index.js'
+const ocr34 = ['**Corrected Transcription:**',
+ ...Array.from({length:15},(_,i)=>String(i+1)),
+ '1. Sugar 5 kg','2. Elaichi 1 Pckt','3. Vim Gel 5 Litre','4. Godrej Aer 5 Sprays',
+ '5. Washroom tissue 5 nos','6. Paper glasses 2 pkt','7. Chettiar tissue 5 nos',
+ '8. Mop refill 2 nos','[unclear]','9. Floor cleaner 5 Litre','10. Garbage covers 3 pkt'].join('\n')
+const clean34 = parseOrder(ocr34)
+ok(!clean34.some(l=>/transcription/i.test(l.customer_text)), 'heading not a row')
+ok(!clean34.some(l=>/^\d+$/.test(l.customer_text.trim())), 'line numbers not rows')
+ok(clean34.length===10, '34-row transcript -> 10 clean rows, got '+clean34.length+' '+JSON.stringify(clean34.map(l=>l.customer_text)))
+const byText = t => clean34.find(l=>l.customer_text.toLowerCase().includes(t))
+ok(byText('elaichi').item==='ELAICHI' && byText('elaichi').qty===1 && byText('elaichi').unit==='pkt', 'elaichi 1 Pckt -> ELAICHI pkt, not marker')
+ok(/vim/i.test(byText('vim').item) && byText('vim').qty===5 && byText('vim').unit==='litre', 'Vim Gel 5 Litre -> Vim litre, not Aer')
+ok(byText('aer').qty===5 && byText('aer').unit==='spray', '5 Sprays extracted')
+ok(/tissue/i.test(byText('washroom').item) && !/file|folder/i.test(byText('washroom').item), 'washroom tissue not files/folders')
+ok(!/garbage/i.test(byText('paper glasses').item), 'paper glasses not garbage cover')
+ok(byText('floor cleaner').unit==='litre', 'floor cleaner litre')
+ok(isOcrArtefact('Corrected Transcription:') && isOcrArtefact('7') && isOcrArtefact('[unclear]'), 'artefact detector')
+// AI wrong-category guesses rejected to unmatched Needs-confirmation.
+const wrong = applyCategoryGuard([
+ {customer_text:'Elaichi 1 Pckt',item:'White Board Marker',status:'Ready to review',question:''},
+ {customer_text:'Vim Gel 5 Litre',item:'Godrej Aer',status:'Ready to review',question:''},
+ {customer_text:'Washroom tissue 5 nos',item:'Files and Folders',status:'Ready to review',question:''},
+ {customer_text:'Paper glasses 2 pkt',item:'Garbage Cover Medium',status:'Ready to review',question:''}])
+ok(wrong.every(l=>l.item==='Unmatched item'&&l.status==='Needs confirmation'), 'wrong-category AI matches rejected')
+console.log(pass + ' checks passed (with OCR artefact guard)')
