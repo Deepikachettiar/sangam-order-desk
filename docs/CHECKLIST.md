@@ -132,3 +132,4 @@
 - [x] Gemini model 404 fixed: primary gemini-3.5-flash-lite, fallback gemini-3.6-flash (2.5 unavailable to new users); meta/count prose guard, prompt only item lines (2027-01-01)
 - [x] Gemini fallback reason visible in banner + ocr_failed, flash-lite retry before Cloudflare, Rows Count guard, quantity integrity (customer line wins) (2027-01-01)
 - [x] Order Review buttons fixed: in-page forms replace prompt()/confirm() (Add to catalogue, Edit company/Tally, WhatsApp confirm, store-rate checkbox), + Add item blank row, editable item/unit, visible errors (2027-01-01; verify in Deepika tab)
+- [x] Add to catalogue + Edit company are centered pop-up modals (details inside pop-up: name/category/unit/aliases/optional billing rate; X/Esc/backdrop close, focus trap, inline errors, toast + row updated) (2027-01-01; verify in Deepika tab)

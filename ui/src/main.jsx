@@ -18,6 +18,43 @@ const CatalogueDatalist = React.memo(function CatalogueDatalist({ items }) {
   return <datalist id="catalogueNames">{items.map((x, i) => <option key={i} value={x.name} />)}</datalist>
 })
 
+// Centered pop-up dialog (Deepika asked for a message pop-up, not an inline
+// form). Accessible: role=dialog/aria-modal, labelled title, autofocus,
+// Tab stays inside, Esc / backdrop click / X close, focus returns to opener.
+function Modal({ title, subtitle, onClose, busy, children }) {
+  const boxRef = useRef(null)
+  useEffect(() => {
+    const opener = document.activeElement
+    const prevOverflow = document.body.style.overflow
+    document.body.style.overflow = 'hidden'
+    const box = boxRef.current
+    const first = box && box.querySelector('input:not([type=hidden]), select, textarea, button:not(.modal-x)')
+    if (first) first.focus(); else if (box) box.focus()
+    const onKey = e => {
+      if (e.key === 'Escape' && !busy) { e.preventDefault(); onClose() }
+      if (e.key === 'Tab' && box) {
+        const els = [...box.querySelectorAll('input, select, textarea, button, a[href]')].filter(el => !el.disabled && el.offsetParent !== null)
+        if (!els.length) return
+        const firstEl = els[0], lastEl = els[els.length - 1]
+        if (e.shiftKey && document.activeElement === firstEl) { e.preventDefault(); lastEl.focus() }
+        else if (!e.shiftKey && document.activeElement === lastEl) { e.preventDefault(); firstEl.focus() }
+      }
+    }
+    document.addEventListener('keydown', onKey, true)
+    return () => { document.removeEventListener('keydown', onKey, true); document.body.style.overflow = prevOverflow; if (opener && opener.focus) opener.focus() }
+  }, [busy])
+  return (
+    <div className="modal-backdrop" onMouseDown={e => { if (e.target === e.currentTarget && !busy) onClose() }}>
+      <div className="modal-box" role="dialog" aria-modal="true" aria-labelledby="modal-title" ref={boxRef} tabIndex={-1}>
+        <button type="button" className="modal-x" aria-label="Close pop-up" disabled={busy} onClick={onClose}>✕</button>
+        <h3 id="modal-title" className="modal-title">{title}</h3>
+        {subtitle && <p className="meta modal-subtitle">{subtitle}</p>}
+        {children}
+      </div>
+    </div>
+  )
+}
+
 function App() {
   const [key, setKey] = useState('')
   const [session, setSession] = useState(() => { const t = localStorage.getItem('sangamSession') || ''; const exp = Number(localStorage.getItem('sangamSessionExp') || 0); return t && exp > Date.now() ? t : '' })
@@ -37,7 +74,7 @@ function App() {
   const [rereading, setRereading] = useState(null)
   const [reviewBanner, setReviewBanner] = useState('')
   const [companyForm, setCompanyForm] = useState(null) // {name, branch, error, saving}
-  const [catalogueForm, setCatalogueForm] = useState(null) // {row, name, category, unit, aliases, error, saving}
+  const [catalogueForm, setCatalogueForm] = useState(null) // {row, name, category, unit, aliases, rate, error, saving} — shown as pop-up modal
   const [reviewError, setReviewError] = useState('')
   const [waConfirm, setWaConfirm] = useState(false)
   const [saving, setSaving] = useState(false)
@@ -213,16 +250,17 @@ function App() {
   function openCatalogueForm(i) {
     const l = lines[i]
     const guess = String(l.customer_text || '').replace(/^\d{1,3}[.)]\s*/, '').replace(/\d+(\.\d+)?\s*(case|box|pkt|nos|kg|litre|ltr|spray|bundle|bottle|can|roll|ream)\b/gi, '').replace(/\s+/g, ' ').trim()
-    setCatalogueForm({ row: i, name: guess, category: 'Office Stationery', unit: l.unit || 'nos', aliases: String(l.customer_text || ''), error: '', saving: false })
+    setCatalogueForm({ row: i, name: guess, category: 'Office Stationery', unit: l.unit || 'nos', aliases: String(l.customer_text || ''), source: String(l.customer_text || ''), rate: (l.rate ?? l.previous_rate ?? ''), error: '', saving: false })
   }
   async function submitCatalogueForm() {
     const f = catalogueForm; if (!f) return
     if (!f.name.trim()) { setCatalogueForm({ ...f, error: 'Enter the catalogue item name.' }); return }
+    if (f.rate !== '' && f.rate != null && !(Number(f.rate) >= 0)) { setCatalogueForm({ ...f, error: 'Billing rate must be a number (or leave it blank).' }); return }
     setCatalogueForm({ ...f, saving: true, error: '' })
     try {
       const r = await fetchWithTimeout(fetch, API + '/api/items', { method: 'POST', headers: headers(), body: JSON.stringify({ name: f.name.trim(), category: f.category, subcategory: '', unit: f.unit || 'nos', aliases: f.aliases }) }, 20000)
       if (!r.ok) { setCatalogueForm({ ...f, saving: false, error: 'Could not add (HTTP ' + r.status + '): ' + (await r.text()).slice(0, 160) }); return }
-      updateLine(f.row, { item: f.name.trim(), unit: f.unit || lines[f.row].unit, question: 'Added to catalogue — confirm qty/variant', status: 'Needs confirmation' })
+      updateLine(f.row, { item: f.name.trim(), unit: f.unit || lines[f.row].unit, ...(f.rate !== '' && f.rate != null ? { rate: Number(f.rate) } : {}), question: 'Added to catalogue — confirm qty/variant', status: 'Needs confirmation' })
       setCatalogueForm(null); setToast('Added to catalogue: ' + f.name.trim()); loadCatalogue(true)
     } catch (e) { setCatalogueForm({ ...f, saving: false, error: 'Could not add (' + (e.message || e) + '). Check internet and try again.' }) }
   }
@@ -319,12 +357,6 @@ function App() {
             <b>Company: {(labels[review.code] || review.code).split(' — ')[0]}</b>{' '}
             <button type="button" onClick={openCompanyForm}>Edit company / Tally name</button>
             {(labels[review.code]||'').includes(' — ') && <span> · Branch: {(labels[review.code]).split(' — ')[1]}</span>}<span className="meta"> · {review.code}</span>
-            {companyForm && <div className="clarify"><b>Edit company / exact Tally ledger name</b><br />
-              <input placeholder="Company name (exact Tally ledger name)" value={companyForm.name} onChange={e => setCompanyForm({ ...companyForm, name: e.target.value })} style={{minWidth:280}} />
-              <input placeholder="Branch" value={companyForm.branch} onChange={e => setCompanyForm({ ...companyForm, branch: e.target.value })} />
-              <button type="button" disabled={companyForm.saving} onClick={submitCompanyForm}>{companyForm.saving ? 'Saving…' : 'Save company'}</button>
-              <button type="button" onClick={() => setCompanyForm(null)}>Cancel</button>
-              {companyForm.error && <p className="err">{companyForm.error}</p>}</div>}
             <p className="meta">{review.open ? `Open order #${review.open.id} (${review.open.workflow_status}) — new items will be added to it.` : 'No open order — this will be a new order.'}</p>
             {reviewBanner && <p className={/failed|WARNING/i.test(reviewBanner) ? 'err' : 'meta'}>{reviewBanner}</p>}
             {reviewError && <p className="err">{reviewError}</p>}
@@ -345,13 +377,6 @@ function App() {
               <td>{l.status}{l.brand_source==='remembered' && <><br /><span className="meta">Brand remembered from previous order</span></>}<br /><span className="meta">{l.question}</span>{String(l.status||'').includes('Needs') && <><br /><button type="button" onClick={() => updateLine(i, { status: 'Confirmed', question: '' })}>Confirm</button></>}</td></tr>)}</tbody></table>
             {busy && lines.length === 0 ? <Skeleton label="Reading order…" rows={4} /> : lines.length === 0 && <p className="meta">No rows yet — click + Add item to add one manually.</p>}
             <button type="button" onClick={addBlankRow}>+ Add item</button>
-            {catalogueForm && <div className="clarify"><b>Add to catalogue</b> <span className="meta">(from: {catalogueForm.aliases})</span><br />
-              <input placeholder="Catalogue item name" value={catalogueForm.name} onChange={e => setCatalogueForm({ ...catalogueForm, name: e.target.value })} style={{minWidth:240}} />
-              <input placeholder="Category" value={catalogueForm.category} onChange={e => setCatalogueForm({ ...catalogueForm, category: e.target.value })} />
-              <input placeholder="Unit (nos/pkt/box/case/kg)" value={catalogueForm.unit} onChange={e => setCatalogueForm({ ...catalogueForm, unit: e.target.value })} style={{width:110}} />
-              <button type="button" disabled={catalogueForm.saving} onClick={submitCatalogueForm}>{catalogueForm.saving ? 'Adding…' : 'Add to catalogue'}</button>
-              <button type="button" onClick={() => setCatalogueForm(null)}>Cancel</button>
-              {catalogueForm.error && <p className="err">{catalogueForm.error}</p>}</div>}
             {(() => { const sub = lines.reduce((s,l) => s + (parseFloat(l.qty)||0)*(parseFloat(l.rate)||0), 0); return <p><b>Subtotal Rs {sub.toFixed(2)} · GST 18% Rs {(sub*0.18).toFixed(2)} · Grand total Rs {(sub*1.18).toFixed(2)}</b></p> })()}
             {lines.some(l=>String(l.status||'').includes('Needs')) && <button type="button" onClick={() => setLines(lines.map(l=>({...l,status:'Confirmed',question:''})))}>Mark all confirmed</button>}
             <button type="button" disabled={saving} onClick={saveOrder}>{saving ? 'Saving…' : 'Save order'}</button>
@@ -391,6 +416,40 @@ function App() {
           {hasLoaded && inbox.filter(x => x.kind === 'status').length === 0 && <p>No delivery updates yet.</p>}
           {Object.values(inbox.filter(x => x.kind === 'status').reduce((m,x) => { if (!m[x.customer_code]) m[x.customer_code] = x; return m }, {})).map(x => <div className="card" key={x.id}><b>{x.body.replace('[delivery ','').replace(']','')}</b> <span className="meta">{labels[x.customer_code] || x.customer_code} · {new Date(x.created_at + 'Z').toLocaleString('en-IN', { timeZone: 'Asia/Kolkata' })}</span></div>)}</>}
       </main>
+      {catalogueForm && <Modal title="Add to catalogue" subtitle={'Customer wrote: ' + (catalogueForm.source || catalogueForm.aliases || '—')} busy={catalogueForm.saving} onClose={() => setCatalogueForm(null)}>
+        <form onSubmit={e => { e.preventDefault(); submitCatalogueForm() }}>
+          <label className="modal-field">Item name *
+            <input placeholder="Catalogue item name" value={catalogueForm.name} onChange={e => setCatalogueForm({ ...catalogueForm, name: e.target.value })} /></label>
+          <label className="modal-field">Category
+            <input list="catalogueCategories" placeholder="Category" value={catalogueForm.category} onChange={e => setCatalogueForm({ ...catalogueForm, category: e.target.value })} /></label>
+          <datalist id="catalogueCategories">{[...new Set(items.map(x => x.category).filter(Boolean))].map(c => <option key={c} value={c} />)}</datalist>
+          <label className="modal-field">Unit
+            <input list="catalogueUnits" placeholder="Unit (nos/pkt/box/case/kg)" value={catalogueForm.unit} onChange={e => setCatalogueForm({ ...catalogueForm, unit: e.target.value })} /></label>
+          <datalist id="catalogueUnits">{['nos','pkt','box','case','kg','litre','bundle','bottle','can','roll','ream'].map(u => <option key={u} value={u} />)}</datalist>
+          <label className="modal-field">Customer words / aliases (comma separated)
+            <input placeholder="How customers write this item" value={catalogueForm.aliases} onChange={e => setCatalogueForm({ ...catalogueForm, aliases: e.target.value })} /></label>
+          <label className="modal-field">Billing rate for this order (₹, optional)
+            <input inputMode="decimal" placeholder="e.g. 120" value={catalogueForm.rate ?? ''} onChange={e => setCatalogueForm({ ...catalogueForm, rate: e.target.value })} /></label>
+          {catalogueForm.error && <p className="err" role="alert">{catalogueForm.error}</p>}
+          <div className="modal-actions">
+            <button type="button" className="btn-secondary" disabled={catalogueForm.saving} onClick={() => setCatalogueForm(null)}>Cancel</button>
+            <button type="submit" disabled={catalogueForm.saving}>{catalogueForm.saving ? 'Adding…' : 'Add to catalogue'}</button>
+          </div>
+        </form>
+      </Modal>}
+      {companyForm && <Modal title="Edit company / Tally name" subtitle="Use the exact Tally ledger name for billing." busy={companyForm.saving} onClose={() => setCompanyForm(null)}>
+        <form onSubmit={e => { e.preventDefault(); submitCompanyForm() }}>
+          <label className="modal-field">Company name (exact Tally ledger name) *
+            <input placeholder="Company name (exact Tally ledger name)" value={companyForm.name} onChange={e => setCompanyForm({ ...companyForm, name: e.target.value })} /></label>
+          <label className="modal-field">Branch
+            <input placeholder="Branch" value={companyForm.branch} onChange={e => setCompanyForm({ ...companyForm, branch: e.target.value })} /></label>
+          {companyForm.error && <p className="err" role="alert">{companyForm.error}</p>}
+          <div className="modal-actions">
+            <button type="button" className="btn-secondary" disabled={companyForm.saving} onClick={() => setCompanyForm(null)}>Cancel</button>
+            <button type="submit" disabled={companyForm.saving}>{companyForm.saving ? 'Saving…' : 'Save company'}</button>
+          </div>
+        </form>
+      </Modal>}
       {photo && <div className="card" style={{ position: 'fixed', inset: '4% 4% auto 4%', zIndex: 50, maxHeight: '92vh', overflow: 'auto' }}>
         <button onClick={() => { if (photo.url) URL.revokeObjectURL(photo.url); setPhoto(null) }}>Close photo ✕</button>
         {photo.loading && <p>Loading photo…</p>}
