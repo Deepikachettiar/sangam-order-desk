@@ -1,6 +1,6 @@
 // Image-order regression tests: tissue near-neighbours, original line order,
 // media endpoint CORS/error behaviour. Run: node cloudflare-worker/test-image-order.mjs
-import worker, { parseOrder, parseOrderAI, applyTissueGuard, orderLinesBySource, cleanOrderText, combineCaptionOcr } from './src/index.js'
+import worker, { parseOrder, parseOrderAI, applyTissueGuard, orderLinesBySource, cleanOrderText, combineCaptionOcr, runVisionChain, VISION_MODELS } from './src/index.js'
 
 let pass = 0
 const ok = (cond, name) => { if (!cond) { console.error('FAIL', name); process.exitCode = 1 } else { pass++; console.log('ok', name) } }
@@ -74,7 +74,7 @@ function mockEnv({aiText, caption='Sugar 5 kg'}) {
   const updates=[]
   const env={ DASHBOARD_KEY:'test-key', WHATSAPP_TOKEN:'tok', _updates:updates,
     AI:{ run: async (model, opts) => {
-      if (String(model).includes('vision')) { if (aiText===null) throw new Error('vision down'); return { response: aiText } }
+      if (VISION_MODELS.includes(model)) { if (aiText===null) throw new Error('vision down'); return { choices:[{message:{content:aiText}}] } }
       const msg=opts.messages[0].content
       const src=msg.slice(msg.lastIndexOf('Message: ')+9)
       let rows=[]; try{ rows=JSON.parse(src).split('\n').filter(Boolean).map(line=>({customer_text:line,item:line.replace(/\d+.*$/,'').trim()||'Sugar',subcategory:'',qty:Number((line.match(/(\d+)/)||[])[1]||1),unit:'nos',question:''})) }catch(e){}
@@ -112,3 +112,25 @@ try {
 } finally { globalThis.fetch = realFetch }
 
 console.log(pass + ' checks passed')
+
+// Vision chain: 5016 -> authorised agree -> retry; verify pass corrects/adds.
+ok(VISION_MODELS[0].includes('llama-3.2-11b-vision'), 'llama vision primary after authorised agree')
+ok(VISION_MODELS.length>=3, 'three vision models in chain')
+const calls=[]
+const chainEnv={ DB:{ prepare:()=>({ bind:()=>({ run: async()=>({}) }) }) },
+  AI:{ run: async(model,opts)=>{ calls.push([model,opts])
+    if (opts.prompt==='agree') return { response:'agreed' }
+    if (model.includes('llama') && calls.filter(c=>c[0].includes('llama')&&c[1].prompt!=='agree').length===1) throw new Error("5016: Prior to using this model, you must submit the prompt 'agree'")
+    if (model.includes('llama')) return { response:'Sugar 5 kg\nTissue rolls 5 nos' }
+    ok(opts.messages[0].content.some(c=>c.type==='image_url'), 'verify pass gets photo')
+    ok(/LINE BY LINE/.test(opts.messages[0].content[0].text), 'verify prompt line-by-line')
+    return { choices:[{message:{content:'Sugar 5 kg\nTissue rolls 5 nos\nElaichi 2 pkt [unclear]'}}] } } } }
+const chained = await runVisionChain(chainEnv, 'data:image/jpeg;base64,AAAA', 'Transcribe every line')
+ok(calls.some(c=>c[1].prompt==='agree'), 'agree submitted once on 5016')
+ok(chained.text.includes('Elaichi 2 pkt [unclear]'), 'verify pass added missed line, unclear flagged')
+ok(/verify:/.test(chained.model), 'two-pass model recorded')
+const deadEnv={ DB:chainEnv.DB, AI:{ run: async()=>{ throw new Error('down') } } }
+const dead = await runVisionChain(deadEnv, 'data:image/jpeg;base64,AAAA', 'x')
+ok(!dead.text && /all vision models/.test(dead.error), 'all vision fail -> clear error')
+ok(combineCaptionOcr('tissue roll 5 nos', 'Tissue rolls 5 nos\nMop refill 2 nos')==='Tissue rolls 5 nos\nMop refill 2 nos', 'tissue rolls/roll deduped')
+console.log(pass + ' checks passed (with vision chain)')

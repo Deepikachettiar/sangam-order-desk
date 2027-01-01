@@ -129,14 +129,14 @@ function App() {
     const clean = b => String(b || '').replace(/^\[image order\]\s*/i, '').replace(/\[(?:image|document|audio|voice|video|message)(?: with caption)?\s*(?:received)?\s*[-—]\s*(?:human check|image reading failed, check photo)(?:\s*-\s*media id stored)?\]\s*/gi, '').replace(/^\[image with caption[^\]]*\]\s*/i, '').trim()
     const text = use.map(x => clean(x.body)).reverse().join('\n')
     const r = await fetch(API + '/api/parse', { method: 'POST', headers: headers(), body: JSON.stringify({ customer: code, text }) })
-    setBusy(''); setLines([...new Map((await r.json()).map(l => [(l.customer_text||'').toLowerCase().replace(/\s+/g,' ').trim() + '|' + l.item + l.qty + l.unit, l])).values()]); setReview({ code, text, inboxId: use[0]?.id, open: openOrder(code), photoIds: use.filter(x => x.kind === 'image' || x.kind === 'document').map(x => x.id), imageFailed: use.some(x => /image reading failed|human check|media id stored/i.test(x.body || '')) }); setTab('review')
+    setBusy(''); setLines([...new Map((await r.json()).map(l => [(l.customer_text||'').toLowerCase().replace(/s\b/g,'').replace(/\s+/g,' ').trim() + '|' + l.item + l.qty + l.unit, l])).values()]); setReview({ code, text, inboxId: use[0]?.id, open: openOrder(code), photoIds: use.filter(x => x.kind === 'image' || x.kind === 'document').map(x => x.id), imageFailed: use.some(x => /image reading failed|human check|media id stored/i.test(x.body || '')) }); setTab('review')
     lastSeen.current = Math.max(0, ...inbox.map(x => x.id)); localStorage.setItem('sangamLastSeen', String(lastSeen.current))
   }
   async function rereadPhoto(code, id, existingText = '') {
-    setRereading(id); setReviewBanner('Reading photo again… this can take up to a minute.'); setTab('review')
+    setRereading(id); setReviewBanner('Reading photo again… this can take up to ~90 seconds (two-pass reading).'); setTab('review')
     if (!review || review.code !== code) { setReview({ code, text: existingText, inboxId: id, open: openOrder(code), photoIds: [id], imageFailed: true }); setLines([]) }
     try {
-      const r = await fetchWithTimeout(fetch, API + '/api/reread-image', { method: 'POST', headers: headers(), body: JSON.stringify({ inbox_id: id, customer: code, existing_text: existingText }) }, 70000)
+      const r = await fetchWithTimeout(fetch, API + '/api/reread-image', { method: 'POST', headers: headers(), body: JSON.stringify({ inbox_id: id, customer: code, existing_text: existingText }) }, 100000)
       const d = await r.json().catch(() => ({}))
       if (!r.ok) { setReviewBanner('Image reading failed — check photo. ' + (d.error || ('HTTP ' + r.status)) + ' Use View photo and type items manually, or try Re-read photo again.'); if (Array.isArray(d.lines) && d.lines.length) setLines(d.lines); setReview(prev => ({ ...(prev || { code }), code, inboxId: id, photoIds: [...new Set([...(prev?.photoIds || []), id])], imageFailed: true })); return }
       setLines(d.lines || []); setReview(prev => ({ ...(prev || {}), code, text: d.text || '', inboxId: id, open: openOrder(code), photoIds: [...new Set([...(prev?.photoIds || []), id])], imageFailed: false }))

@@ -45,7 +45,7 @@
 - [x] Merge add-on messages into same order
 - [x] Attach customer photos to order for human check (caption + media id captured; viewing needs media download step)
 - [x] Voice-note transcription (Cloudflare AI; retest on real voice note pending Deepika confirmation)
-- [x] Handwritten list image reading: auto-OCR on webhook stored in inbox + authenticated Re-read photo action (2027-01-01 image-reread-fix; accuracy on Deepika handwriting to confirm in her tab)
+- [x] Handwritten list image reading: auto-OCR on webhook stored in inbox + authenticated Re-read photo action (2027-01-01 vision-fallback: Deepika authorised Meta Llama Vision 'agree'; two-pass transcribe+verify chain Llama Vision -> Gemma 4 -> Mistral Small 3.1, unclear flagged, caption dedupe; accuracy to confirm line-by-line in her tab)
 
 ## 4. Customer rates and billing
 
