@@ -191,3 +191,41 @@ const dup = dedupeLines([...clean54, ...clean54])
 ok(dup.length===clean54.length, 'same item+qty+unit deduped across passes')
 ok(combineCaptionOcr('Chettiar tissue 5 nos\nNew caption item 1 nos', ocr54).split('\n').filter(l=>/chettiar/i.test(l)).length===1, 'caption line already in photo deduped')
 console.log(pass + ' checks passed (with 54-row re-read guard)')
+
+// Gemini vision primary (Deepika accepted free-tier data use 2027-01-01):
+// success uses Gemini (2 passes), failure falls back to Cloudflare, no key
+// uses Cloudflare only. Mock fetch for Gemini endpoint.
+{
+  const realF = globalThis.fetch
+  const geminiCalls = []
+  const db = { prepare: () => ({ bind: () => ({ run: async () => ({}) }) }) }
+  const cfAI = { run: async () => ({ response: 'Cloudflare fallback line 1 nos' }) }
+  // success: pass1 + verify
+  globalThis.fetch = async (url, opts) => {
+    geminiCalls.push([String(url), JSON.parse(opts.body)])
+    const body = JSON.parse(opts.body)
+    const isVerify = /verifying a transcription/.test(body.contents[0].parts[0].text)
+    ok(body.contents[0].parts[1].inline_data.mime_type === 'image/jpeg' && body.contents[0].parts[1].inline_data.data === 'AAAA', 'gemini inline_data image part')
+    return Response.json({ candidates: [{ content: { parts: [{ text: isVerify ? 'Sugar 5 kg\nElaichi 2 pkt' : 'Sugar 5 kg' }] } }] })
+  }
+  try {
+    const g = await runVisionChain({ GEMINI_API_KEY: 'test', DB: db, AI: cfAI }, 'data:image/jpeg;base64,AAAA', 'Transcribe every line')
+    ok(g.text.includes('Elaichi 2 pkt') && /gemini:gemini-2.5-flash/.test(g.model) && /verify:/.test(g.model), 'gemini primary two-pass, got ' + g.model + ' ' + g.text)
+    ok(geminiCalls.length === 2 && geminiCalls[0][0].includes('gemini-2.5-flash:generateContent'), 'gemini model endpoint called twice')
+    // failure -> Cloudflare fallback
+    globalThis.fetch = async () => Response.json({ error: { message: 'quota' } }, { status: 429 })
+    const fb = await runVisionChain({ GEMINI_API_KEY: 'test', DB: db, AI: cfAI }, 'data:image/jpeg;base64,AAAA', 'x')
+    ok(/Cloudflare fallback/.test(fb.text), 'gemini failure falls back to Cloudflare chain')
+    // no key -> no Gemini call
+    let called = false
+    globalThis.fetch = async () => { called = true; return Response.json({}) }
+    const nk = await runVisionChain({ DB: db, AI: cfAI }, 'data:image/jpeg;base64,AAAA', 'x')
+    ok(!called && /Cloudflare fallback/.test(nk.text), 'no gemini key -> Cloudflare only')
+    // health shape via worker fetch
+    const h = await (await worker.fetch(new Request('https://w/health'), { DB: db, AI: cfAI })).json()
+    ok(h.gemini_configured === false && h.version === '2027-01-01-gemini-vision', 'health gemini_configured false until key added')
+    const h2 = await (await worker.fetch(new Request('https://w/health'), { DB: db, AI: cfAI, GEMINI_API_KEY: 'x' })).json()
+    ok(h2.gemini_configured === true && /gemini-vision/.test(h2.ai_provider), 'health gemini configured with key')
+  } finally { globalThis.fetch = realF }
+  console.log(pass + ' checks passed (with gemini vision)')
+}

@@ -387,7 +387,46 @@ async function runVisionModel(env, model, dataUrl, prompt, timeoutMs) {
     throw e;
   } finally { clearTimeout(timer); }
 }
+// Gemini vision primary when GEMINI_API_KEY secret is present. Deepika
+// accepted free-tier data use on 2027-01-01 ("iam ok with this": content may
+// be used to improve Google products with human review). Key lives only as a
+// Worker secret, never chat/GitHub. Any failure falls back to Cloudflare chain.
+const GEMINI_VISION_MODEL_DEFAULT = "gemini-2.5-flash";
+async function runGeminiVision(env, dataUrl, prompt, timeoutMs = 45000) {
+  const model = env.GEMINI_VISION_MODEL || GEMINI_VISION_MODEL_DEFAULT;
+  const m = String(dataUrl).match(/^data:([^;]+);base64,(.*)$/s);
+  if (!m) throw new Error("gemini vision: bad image data");
+  const res = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json", "x-goog-api-key": env.GEMINI_API_KEY },
+    body: JSON.stringify({ contents: [{ parts: [{ text: prompt }, { inline_data: { mime_type: m[1], data: m[2] } }] }], generationConfig: { temperature: 0, maxOutputTokens: 2500 } }),
+    signal: AbortSignal.timeout(timeoutMs)
+  });
+  const j = await res.json().catch(() => ({}));
+  if (!res.ok) throw new Error("gemini vision HTTP " + res.status + ": " + String(j?.error?.message || "").slice(0, 120));
+  const text = cleanOrderText((j?.candidates?.[0]?.content?.parts || []).map(x => x.text || "").join("\n"));
+  if (!text) throw new Error("gemini vision returned no text");
+  return { text, model: "gemini:" + model };
+}
+async function runGeminiVisionChain(env, dataUrl, prompt, timeoutMs = 45000) {
+  const first = await runGeminiVision(env, dataUrl, prompt, timeoutMs);
+  const verifyPrompt = "You are verifying a transcription of a wholesale order photo. Compare the draft below against the photo LINE BY LINE, top to bottom. Output the corrected transcription only: every order line on its own line, in photo order, preserving item wording, brand/size, quantity and unit exactly. Add any line the draft missed, remove any line not in the photo, fix misread quantities/units, keep [corrected] for crossed-out corrections, and mark anything you cannot read confidently with [unclear] instead of guessing. Ignore logos, greetings, company/branch/person identity lines and page numbers. Output ONLY plain order lines, quantity and unit on the SAME line as the item (e.g. 'Sugar 5 kg'): NO heading, NO 'Quantity:' labels, NO Note:/Summary:/prose, NO line numbers, NO markdown/bullets, [unclear] only inline.\n\nDraft transcription:\n" + first.text;
+  try {
+    const verified = await runGeminiVision(env, dataUrl, verifyPrompt, timeoutMs);
+    if (verified.text) return { text: verified.text, error: "", model: first.model + " + verify:" + verified.model };
+  } catch (e) {
+    try { await sysEvent(env, "warn", "ocr_failed", "gemini verify pass: " + String(e && e.message || e).slice(0, 120) + "; using first-pass reading, staff must check photo"); } catch (_) {}
+  }
+  return { text: first.text, error: "", model: first.model };
+}
 async function runVisionChain(env, dataUrl, prompt, timeoutMs = 35000) {
+  if (env.GEMINI_API_KEY) {
+    try { return await runGeminiVisionChain(env, dataUrl, prompt, Math.max(timeoutMs, 45000)); }
+    catch (e) {
+      try { await sysEvent(env, "warn", "ocr_failed", "gemini vision: " + String(e && e.message || e).slice(0, 140) + "; falling back to Cloudflare vision chain / staff must check photo"); } catch (_) {}
+      if (!env.AI) return { text: "", error: "Gemini image reading failed (" + String(e && e.message || e).slice(0, 140) + ") and Cloudflare AI not configured", model: "" };
+    }
+  }
   const errors = []; let first = null;
   for (const model of VISION_MODELS) {
     try {
@@ -416,7 +455,7 @@ async function ocrImageDetailed(env, message) {
   const media = message.image || message.document || {};
   const fail = async msg => { await sysEvent(env,"warn","ocr_failed",msg+"; staff must check photo"); return { text:"", error:msg }; };
   if (!media.id) return fail("Image message had no media id");
-  if (!env.AI) return fail("AI vision not configured");
+  if (!env.AI && !env.GEMINI_API_KEY) return fail("AI vision not configured");
   if (!env.WHATSAPP_TOKEN) return fail("WhatsApp token missing for media download");
   try {
     const metaRes = await fetch(`https://graph.facebook.com/v21.0/${media.id}`, {headers:{Authorization:`Bearer ${env.WHATSAPP_TOKEN}`}, signal: AbortSignal.timeout(10000)});
@@ -696,7 +735,7 @@ export default {
   async fetch(request, env) {
     const url = new URL(request.url);
     if (request.method === "OPTIONS") return new Response(null,{headers:CORS});
-    if (url.pathname === "/health") return Response.json({ status: "ok", service: "Sangam Order Desk", version: "2027-01-01-reread-replace-fix", webhook_signature_configured: !!env.META_APP_SECRET, whatsapp_sending_configured: !!(env.WHATSAPP_TOKEN && env.WHATSAPP_PHONE_ID), ai_configured: !!(env.AI||env.GEMINI_API_KEY), ai_provider: env.GEMINI_API_KEY ? "gemini" : "cloudflare-vision-chain", session_hours: SESSION_HOURS });
+    if (url.pathname === "/health") return Response.json({ status: "ok", service: "Sangam Order Desk", version: "2027-01-01-gemini-vision", webhook_signature_configured: !!env.META_APP_SECRET, whatsapp_sending_configured: !!(env.WHATSAPP_TOKEN && env.WHATSAPP_PHONE_ID), ai_configured: !!(env.AI||env.GEMINI_API_KEY), ai_provider: env.GEMINI_API_KEY ? "gemini-vision+cloudflare-fallback" : "cloudflare-vision-chain", gemini_configured: !!env.GEMINI_API_KEY, gemini_vision_model: env.GEMINI_VISION_MODEL || "gemini-2.5-flash", session_hours: SESSION_HOURS });
     if (url.pathname === "/" || url.pathname === "/website") return new Response("<!doctype html>\n<html lang=\"en\"><head><meta charset=\"utf-8\"><meta name=\"viewport\" content=\"width=device-width,initial-scale=1\">\n<title>Sangam Marketing Services | Office Supplies Wholesale Bengaluru</title>\n<meta name=\"description\" content=\"Sangam Marketing Services supplies office stationery, computer consumables, housekeeping, packing and pantry materials to businesses in Bengaluru.\">\n<style>body{font-family:Arial,sans-serif;margin:0;color:#17365d;line-height:1.6}header,main,footer{max-width:900px;margin:auto;padding:32px 20px}h1{font-size:42px;margin:8px 0}.tag{color:#3f69af;font-weight:bold}.grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(220px,1fr));gap:16px}.card{border:1px solid #d9eaf7;border-radius:14px;padding:18px}footer{background:#f4f8fc;max-width:none}footer div{max-width:900px;margin:auto}.todo{background:#fff2cc;padding:12px;border-radius:10px}</style></head>\n<body><header><p class=\"tag\">The Stationery World</p><h1>Sangam Marketing Services</h1><p>Wholesale supplier of office stationery, computer consumables, housekeeping, packing and pantry materials for businesses in Bengaluru.</p><p><strong>Original \u00b7 Honest \u00b7 Prompt Service</strong></p></header>\n<main><h2>What we supply</h2><div class=\"grid\">\n<section class=\"card\"><h3>Office Stationery</h3><p>Copier paper, pens, markers, files, folders, tapes, registers and desk essentials.</p></section>\n<section class=\"card\"><h3>Computer Consumables</h3><p>Toner, cartridges, storage media and computer accessories.</p></section>\n<section class=\"card\"><h3>Housekeeping</h3><p>Tissues, cleaning chemicals, cloths, mops, bins and hygiene supplies.</p></section>\n<section class=\"card\"><h3>Pantry</h3><p>Tea, coffee, packaged drinking water, biscuits, cups and pantry essentials.</p></section>\n<section class=\"card\"><h3>Packing Materials</h3><p>Wrap, covers, strapping and packing tools.</p></section>\n<section class=\"card\"><h3>Own Brands</h3><p>Quality products supplied through Sangam at optimised cost.</p></section></div>\n<h2>Contact</h2><p>Phone: <a href=\"tel:+919341236418\">+91 93412 36418</a></p><p class=\"todo\">Public business address and email to be copied from Meta before publishing, as approved by Deepika. WhatsApp ordering number is different and will be added after WhatsApp setup.</p></main>\n<footer><div><strong>Sangam Marketing Services</strong><br>Bengaluru, Karnataka, India</div></footer></body></html>\n", { headers: { "content-type": "text/html; charset=utf-8" } });
     if (url.pathname === "/privacy") return new Response(`<!doctype html><title>Sangam Order Desk Privacy Policy</title><main style="font-family:Arial;max-width:760px;margin:40px auto;line-height:1.6"><h1>Sangam Order Desk Privacy Policy</h1><p>Effective 27 December 2026.</p><p>Sangam Marketing Services uses Sangam Order Desk to receive and process WhatsApp order messages sent to Sangam, including message content, sender phone number/profile details provided by WhatsApp, order details and billing/rate history needed to fulfil orders and payment follow-up.</p><p>Data is used only to process orders, clarify items, prepare bills, provide service and meet legal/accounting duties. Data is not sold. Access is limited to authorised Sangam personnel and service providers needed to operate messaging/hosting.</p><p>Data is retained while needed for orders, accounts and legal records, then deleted or anonymised where practical. Customers may contact Sangam Marketing Services on +91 93412 36418 to request access, correction or deletion subject to legal/accounting retention.</p></main>`, { headers: { "content-type": "text/html; charset=utf-8" } });
     if (url.pathname === "/" || url.pathname === "/dashboard") return new Response(DASHBOARD, { headers: { "content-type": "text/html; charset=utf-8" } });
@@ -715,8 +754,8 @@ export default {
         const one = async q => { try { return await env.DB.prepare(q).first(); } catch(e) { return null; } };
         const many = async q => { try { return (await env.DB.prepare(q).all()).results || []; } catch(e) { return []; } };
         return jsonCors({
-          status: "ok", version: "2027-01-01-reread-replace-fix",
-          config: { webhook_signature_configured: !!env.META_APP_SECRET, whatsapp_sending_configured: !!(env.WHATSAPP_TOKEN && env.WHATSAPP_PHONE_ID), ai_configured: !!(env.AI||env.GEMINI_API_KEY), ai_provider: env.GEMINI_API_KEY ? "gemini" : "cloudflare-vision-chain", session_hours: SESSION_HOURS },
+          status: "ok", version: "2027-01-01-gemini-vision",
+          config: { webhook_signature_configured: !!env.META_APP_SECRET, whatsapp_sending_configured: !!(env.WHATSAPP_TOKEN && env.WHATSAPP_PHONE_ID), ai_configured: !!(env.AI||env.GEMINI_API_KEY), ai_provider: env.GEMINI_API_KEY ? "gemini-vision+cloudflare-fallback" : "cloudflare-vision-chain", gemini_configured: !!env.GEMINI_API_KEY, gemini_vision_model: env.GEMINI_VISION_MODEL || "gemini-2.5-flash", session_hours: SESSION_HOURS },
           counts: {
             inbox_messages: (await one("SELECT COUNT(*) AS n FROM inbox"))?.n ?? null,
             orders: (await one("SELECT COUNT(*) AS n FROM orders"))?.n ?? null,
@@ -920,4 +959,4 @@ export default {
   }
 };
 
-export { parseOrder, parseOrderAI, applyTissueGuard, applyCategoryGuard, isOcrArtefact, orderLinesBySource, splitOrderText, cleanOrderText, combineCaptionOcr, mergeExistingWithOcr, dedupeLines, isProseLine, runVisionChain, VISION_MODELS };
+export { parseOrder, parseOrderAI, applyTissueGuard, applyCategoryGuard, isOcrArtefact, orderLinesBySource, splitOrderText, cleanOrderText, combineCaptionOcr, mergeExistingWithOcr, dedupeLines, isProseLine, runVisionChain, VISION_MODELS, runGeminiVision, GEMINI_VISION_MODEL_DEFAULT };
