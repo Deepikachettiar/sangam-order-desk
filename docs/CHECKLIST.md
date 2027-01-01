@@ -129,3 +129,5 @@
 - [ ] Parents 15-minute practice on the dashboard
 - [ ] Approval to clean up test messages/orders before live customers
 - [ ] First backup download + restore test into a throwaway database
+- [x] Gemini fallback reason visible in banner + ocr_failed, flash-lite retry before Cloudflare, Rows Count guard, quantity integrity (customer line wins) (2027-01-01)
+- [x] Order Review buttons fixed: in-page forms replace prompt()/confirm() (Add to catalogue, Edit company/Tally, WhatsApp confirm, store-rate checkbox), + Add item blank row, editable item/unit, visible errors (2027-01-01; verify in Deepika tab)

@@ -205,7 +205,7 @@ console.log(pass + ' checks passed (with 54-row re-read guard)')
     geminiCalls.push([String(url), JSON.parse(opts.body)])
     const body = JSON.parse(opts.body)
     const isVerify = /verifying a transcription/.test(body.contents[0].parts[0].text)
-    ok(body.contents[0].parts[1].inline_data.mime_type === 'image/jpeg' && body.contents[0].parts[1].inline_data.data === 'AAAA', 'gemini inline_data image part')
+    ok(body.contents[0].parts[1].inlineData.mimeType === 'image/jpeg' && body.contents[0].parts[1].inlineData.data === 'AAAA', 'gemini inlineData image part')
     return Response.json({ candidates: [{ content: { parts: [{ text: isVerify ? 'Sugar 5 kg\nElaichi 2 pkt' : 'Sugar 5 kg' }] } }] })
   }
   try {
@@ -223,7 +223,7 @@ console.log(pass + ' checks passed (with 54-row re-read guard)')
     ok(!called && /Cloudflare fallback/.test(nk.text), 'no gemini key -> Cloudflare only')
     // health shape via worker fetch
     const h = await (await worker.fetch(new Request('https://w/health'), { DB: db, AI: cfAI })).json()
-    ok(h.gemini_configured === false && h.version === '2027-01-01-gemini-vision-enumerated', 'health gemini_configured false until key added')
+    ok(h.gemini_configured === false && h.version === '2027-01-01-gemini-fallback-visible', 'health gemini_configured false until key added')
     const h2 = await (await worker.fetch(new Request('https://w/health'), { DB: db, AI: cfAI, GEMINI_API_KEY: 'x' })).json()
     ok(h2.gemini_configured === true && /gemini-vision/.test(h2.ai_provider), 'health gemini configured with key')
   } finally { globalThis.fetch = realF }
@@ -278,4 +278,39 @@ import { isHeaderLine, missingSerials, unionTranscriptions, reconcileWithSource 
     ok(/3\. Pickle 2 pkt/.test(g.text) && g.missing_serials.length === 0, 'recovered pickle line in transcription')
   } finally { globalThis.fetch = realF }
   console.log(pass + ' checks passed (with enumerated Gemini regression)')
+}
+
+// 2027-01-01 urgent: Rows Count spurious, qty scrambling, Gemini fallback reason visible, lite retry.
+import { extractQtyUnit } from './src/index.js'
+{
+  ok(parseOrder('Rows Count: 25\nSugar 5 pkt\nHarpic 2 nos').length===2,'Rows Count meta-line not a row')
+  ok(parseOrder('Total rows: 16\nSugar 5 pkt').length===1,'Total rows not a row')
+  ok(extractQtyUnit('Origami Tissue Roll 4 in 1 10 Pkt').qty===10,'qty last match tissue 10 not 4')
+  ok(extractQtyUnit('Water 250 ML 1 Case').qty===1 && extractQtyUnit('Water 250 ML 1 Case').unit==='case','water qty 1 case not 250')
+  ok(extractQtyUnit('TEADIPS BAG TAJMAHAL 100PKT 1 box').qty===1,'pack spec 100pkt not qty')
+  const rows=parseOrder('Godrej Aer room spray 2 nos\nAer matic 2 nos\nHarpic 2 nos')
+  ok(rows.length===3,'distinct rows same qty not deduped away, got '+rows.length)
+  // AI scrambled qty overridden by customer line
+  const db={prepare:()=>({all:async()=>({results:[]}),bind:()=>({run:async()=>({})})})}
+  const aiEnv2={DB:db,AI:{run:async()=>({response:JSON.stringify([
+    {customer_text:'Face tissue 15 box',item:'ORIGAMI TISSUE BOX',subcategory:'',qty:2,unit:'box',question:''},
+    {customer_text:'Washroom tissue 2 box',item:'Toilet Tissue Roll',subcategory:'',qty:15,unit:'box',question:''}])})}}
+  const parsed=await parseOrderAI(aiEnv2,'Face tissue 15 box\nWashroom tissue 2 box')
+  ok(parsed.find(r=>/face/i.test(r.customer_text)).qty===15 && parsed.find(r=>/washroom/i.test(r.customer_text)).qty===2,'AI swapped quantities corrected from customer lines')
+  // Gemini primary 429 -> lite succeeds, reason surfaced
+  const realF=globalThis.fetch
+  globalThis.fetch=async(url)=>{
+    if(String(url).includes('flash-lite')) return Response.json({candidates:[{content:{parts:[{text:'1. Sugar 5 pkt\n2. Harpic 2 nos'}]}}]})
+    if(String(url).includes('gemini-2.5-flash:')) return Response.json({error:{status:'RESOURCE_EXHAUSTED',message:'quota exceeded'}},{status:429})
+    return Response.json({candidates:[{content:{parts:[{text:'1. Sugar 5 pkt\n2. Harpic 2 nos'}]}}]})
+  }
+  try{
+    const g=await runVisionChain({GEMINI_API_KEY:'t',DB:db,AI:{run:async()=>({response:'cf line 1 nos'})}},'data:image/jpeg;base64,AAAA','Transcribe')
+    ok(/flash-lite/.test(g.model) && /RESOURCE_EXHAUSTED/.test(g.fallback_reason||''),'lite retry succeeds + primary error visible: '+g.model+' | '+g.fallback_reason)
+    // both fail -> Cloudflare + reason
+    globalThis.fetch=async()=>Response.json({error:{status:'RESOURCE_EXHAUSTED',message:'quota exceeded'}},{status:429})
+    const fb=await runVisionChain({GEMINI_API_KEY:'t',DB:db,AI:{run:async()=>({response:'cf line 1 nos'})}},'data:image/jpeg;base64,AAAA','x')
+    ok(/cf line/.test(fb.text) && /Gemini failed/.test(fb.fallback_reason||'') && /429/.test(fb.fallback_reason),'CF fallback carries exact Gemini reason')
+  } finally { globalThis.fetch=realF }
+  console.log(pass+' checks passed (with urgent fallback/qty/buttons backend)')
 }

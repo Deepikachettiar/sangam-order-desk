@@ -59,6 +59,11 @@ function isHeaderLine(line) {
   if (/\b(particulars|item name|description of goods)\b/.test(t) && /\b(qty|quantity|unit|rate|amount|nos)\b/.test(t) && !/\d+\s*(kg|pkt|nos|box|case|litre|ltr|spray)/.test(t)) return true;
   if (/^(item|items|particulars|description|product|qty|quantity|unit|rate|amount)(\s+(item|items|particulars|description|product|qty|quantity|unit|rate|amount|name|no|number))*$/.test(t)) return true;
   if (/^(purchase order|order list|order form|indent|requisition|quotation|estimate|proforma invoice|tax invoice|delivery challan)\b/.test(t) && !/\d+\s*(kg|pkt|nos|box|case|litre|ltr|spray)/.test(t)) return true;
+  // Model meta-lines ("Rows Count: 25", "Total rows 16", "16 items listed")
+  // are transcription commentary, never order rows (2027-01-01 spurious row).
+  if (/^(rows?|items?|lines?|entries|serials?)\s*(count|total|listed|found)?\s*[:\-]?\s*\d+\s*$/.test(t)) return true;
+  if (/^(total|count of|number of)\s+(rows?|items?|lines?|entries)\b/.test(t)) return true;
+  if (/^\d+\s+(rows?|items?|lines?|entries)\s+(listed|found|in total|total)?\s*$/.test(t)) return true;
   return false;
 }
 function isProseLine(line) {
@@ -151,7 +156,7 @@ function dedupeKey(x){return normLine(x).split(" ").map(w=>w.length>3&&w.endsWit
 function dedupeLines(lines) {
   const seen = new Set(); const out = [];
   for (const l of lines || []) {
-    const key = [normLine(l.item), l.qty == null ? "" : Number(l.qty), String(l.unit || "").toLowerCase(), normLine(l.subcategory)].join("|");
+    const key = [normLine(l.customer_text), normLine(l.item), l.qty == null ? "" : Number(l.qty), String(l.unit || "").toLowerCase(), normLine(l.subcategory)].join("|");
     if (seen.has(key)) continue;
     seen.add(key); out.push(l);
   }
@@ -235,6 +240,16 @@ function extractSpecs(raw) {
   return [...new Set(specs)].join(" · ");
 }
 
+// Quantity integrity: the LAST qty+unit in the customer's own line is the
+// order quantity (specs like 250 ml / 100 pkt pack / 4 in 1 come first).
+// AI-returned qty must never invent or swap quantities across rows.
+const UNIT_NORM = { cases:"case", boxes:"box", pckt:"pkt", pckts:"pkt", pkts:"pkt", packets:"pkt", packet:"pkt", pack:"pkt", packs:"pkt", bundles:"bundle", bottles:"bottle", cans:"can", rolls:"roll", reams:"ream", litres:"litre", liter:"litre", liters:"litre", ltr:"litre", ltrs:"litre", sprays:"spray", sets:"set", pairs:"pair", no:"nos", pieces:"nos", piece:"nos", pcs:"nos" };
+function extractQtyUnit(seg) {
+  const hits = [...String(seg || "").matchAll(new RegExp(UNIT_RE.source, "gi"))];
+  if (!hits.length) return null;
+  const m = hits[hits.length - 1];
+  return { qty: Number(m[1]), unit: UNIT_NORM[m[2].toLowerCase()] || m[2].toLowerCase() };
+}
 function parseOrder(text) { text = cleanOrderText(text); if(!text) return [];
   const lines = [];
   for (const raw0 of splitOrderText(text)) {
@@ -246,10 +261,10 @@ function parseOrder(text) { text = cleanOrderText(text); if(!text) return [];
       for (const [, colour, qty] of colours) lines.push({ customer_text: raw, item: `Whiteboard Marker`, subcategory: colour, qty: Number(qty), unit: "nos", status: "Needs confirmation", question: "Confirm brand" });
       continue;
     }
-    const m = raw.match(/(\d+(?:\.\d+)?)\s*(nos|no|pieces|piece|pcs)\b/i) || raw.match(UNIT_RE) || raw.match(/(?:add|send)\s+(\d+(?:\.\d+)?)\b/i);
-    const qty = m ? Number(m[1]) : null;
-    let unit = m && m[2] ? m[2].toLowerCase() : (m ? "nos" : "");
-    unit = ({ cases: "case", boxes: "box", pckt: "pkt", pckts: "pkt", pkts: "pkt", packets: "pkt", packet: "pkt", pack: "pkt", packs: "pkt", bundles: "bundle", bottles: "bottle", cans: "can", rolls: "roll", reams: "ream", litres: "litre", liter: "litre", liters: "litre", ltr: "litre", ltrs: "litre", sprays: "spray", sets: "set", pairs: "pair", no: "nos", pieces: "nos", piece: "nos", pcs: "nos" })[unit] || unit;
+    const qu = extractQtyUnit(raw);
+    const bare = qu ? null : raw.match(/(?:add|send)\s+(\d+(?:\.\d+)?)\b/i);
+    const qty = qu ? qu.qty : (bare ? Number(bare[1]) : null);
+    let unit = qu ? qu.unit : (bare ? "nos" : "");
     let item = null, question = "";
     for (const [re, standard, q] of ALIASES) if (re.test(raw)) { item = standard; question = q; break; }
     if (item && item.includes("Bisleri")) {
@@ -359,8 +374,9 @@ async function parseOrderAIChunk(env, text) {
       if (/chettiar\s*tissue/i.test(seg)) { item="Chettiar Tissue Roll"; sub=""; q=""; }
       if (/mo[bp]\s*refill/i.test(seg)) { item="Mop Refill"; q=""; }
       let qty = r.qty == null ? null : Number(r.qty), unit = String(r.unit || "").toLowerCase();
-      const um = seg.match(UNIT_RE);
-      if ((qty == null || !unit) && um) { qty = Number(um[1]); unit = ({pckt:"pkt",pckts:"pkt",pkts:"pkt",packet:"pkt",packets:"pkt",pack:"pkt",packs:"pkt",cases:"case",boxes:"box",bundles:"bundle",bottles:"bottle",cans:"can",rolls:"roll",reams:"ream",litres:"litre",ltr:"litre",sprays:"spray",no:"nos",pieces:"nos",pcs:"nos"})[um[2].toLowerCase()] || um[2].toLowerCase(); }
+      // Customer line wins over AI qty: prevents scrambled/invented quantities.
+      const qu = extractQtyUnit(seg);
+      if (qu) { qty = qu.qty; unit = qu.unit; }
       if (qty == null || !unit) q = (q + " Quantity/unit missing.").trim();
       return { customer_text: seg, item, subcategory: sub,
       qty, unit,
@@ -468,27 +484,49 @@ function visionVerifyPrompt(draft) {
   return "You are verifying a transcription of a wholesale order photo. Compare the draft below against the photo LINE BY LINE, top to bottom. FIRST count the order rows in the photo and the highest serial number. Output the corrected transcription only: every order row exactly once, in photo order, prefixed 'N. ' with its serial number, preserving item wording, brand/size, quantity and unit exactly, quantity/unit on the SAME line as the item. Add any row the draft missed" + (missing.length ? " - the draft is MISSING serial number(s) " + missing.join(", ") + ", find those rows in the photo" : "") + ", remove any row not in the photo, fix misread words/quantities/units (elaichi not FLACHI; check pickle, ketchup, Harpic, paper glass letter by letter), keep [corrected] for crossed-out corrections, mark unreadable words [unclear] instead of guessing. Check your final serial sequence has no gaps. IGNORE table header row (S.No/Particulars/Qty), letterhead, company/branch/person identity lines, date and page numbers. Output ONLY plain numbered order lines: NO heading, NO 'Quantity:' labels, NO Note:/Summary:/prose, NO markdown/bullets, [unclear] only inline.\n\nDraft transcription:\n" + draft;
 }
 const GEMINI_VISION_MODEL_DEFAULT = "gemini-2.5-flash";
-async function runGeminiVision(env, dataUrl, prompt, timeoutMs = 45000) {
-  const model = env.GEMINI_VISION_MODEL || GEMINI_VISION_MODEL_DEFAULT;
+async function runGeminiVision(env, dataUrl, prompt, timeoutMs = 45000, modelOverride = "") {
+  const model = modelOverride || env.GEMINI_VISION_MODEL || GEMINI_VISION_MODEL_DEFAULT;
   const m = String(dataUrl).match(/^data:([^;]+);base64,(.*)$/s);
   if (!m) throw new Error("gemini vision: bad image data");
-  const res = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent`, {
-    method: "POST",
-    headers: { "Content-Type": "application/json", "x-goog-api-key": env.GEMINI_API_KEY },
-    body: JSON.stringify({ contents: [{ parts: [{ text: prompt }, { inline_data: { mime_type: m[1], data: m[2] } }] }], generationConfig: { temperature: 0, maxOutputTokens: 6000, thinkingConfig: { thinkingBudget: 1024 } } }),
-    signal: AbortSignal.timeout(timeoutMs)
-  });
+  const mime = /^image\/(jpeg|png|webp|heic|heif)$/i.test(m[1]) ? m[1].toLowerCase() : "image/jpeg";
+  let res;
+  try {
+    res = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json", "x-goog-api-key": env.GEMINI_API_KEY },
+      // Canonical REST shape per ai.google.dev: role + inlineData/mimeType,
+      // thinkingConfig nested in generationConfig.
+      body: JSON.stringify({ contents: [{ role: "user", parts: [{ text: prompt }, { inlineData: { mimeType: mime, data: m[2] } }] }], generationConfig: { temperature: 0, maxOutputTokens: 8192, thinkingConfig: { thinkingBudget: 1024 } } }),
+      signal: AbortSignal.timeout(timeoutMs)
+    });
+  } catch (e) {
+    throw new Error("gemini vision " + model + " request failed: " + String(e && (e.name + " " + e.message) || e).slice(0, 160));
+  }
   const j = await res.json().catch(() => ({}));
-  if (!res.ok) throw new Error("gemini vision HTTP " + res.status + ": " + String(j?.error?.message || "").slice(0, 120));
-  const text = cleanOrderText((j?.candidates?.[0]?.content?.parts || []).map(x => x.text || "").join("\n"), true);
-  if (!text) throw new Error("gemini vision returned no text (finish=" + (j?.candidates?.[0]?.finishReason || j?.promptFeedback?.blockReason || "?") + ")");
+  if (!res.ok) throw new Error("gemini vision " + model + " HTTP " + res.status + (j?.error?.status ? " " + j.error.status : "") + ": " + String(j?.error?.message || "no error message").slice(0, 200));
+  const text = cleanOrderText((j?.candidates?.[0]?.content?.parts || []).filter(x => !x.thought).map(x => x.text || "").join("\n"), true);
+  if (!text) throw new Error("gemini vision " + model + " returned no text (finish=" + (j?.candidates?.[0]?.finishReason || j?.promptFeedback?.blockReason || "?") + ")");
   return { text, model: "gemini:" + model };
 }
 async function runGeminiVisionChain(env, dataUrl, prompt, timeoutMs = 45000) {
-  const first = await runGeminiVision(env, dataUrl, prompt, timeoutMs);
+  let first;
+  try { first = await runGeminiVision(env, dataUrl, prompt, timeoutMs); }
+  catch (e1) {
+    // One retry on the lighter model (separate free-tier quota bucket)
+    // before giving up to Cloudflare; both reasons are surfaced.
+    const lite = env.GEMINI_VISION_FALLBACK_MODEL || "gemini-2.5-flash-lite";
+    try {
+      const r = await runGeminiVision(env, dataUrl, prompt, timeoutMs, lite);
+      r.fallback_reason = "Gemini primary failed (" + String(e1.message || e1).slice(0, 200) + "); read by " + lite;
+      try { await sysEvent(env, "warn", "ocr_failed", r.fallback_reason); } catch (_) {}
+      first = r;
+    } catch (e2) {
+      throw new Error(String(e1.message || e1).slice(0, 200) + " | lite retry: " + String(e2.message || e2).slice(0, 200));
+    }
+  }
   let text = first.text, model = first.model;
   try {
-    const verified = await runGeminiVision(env, dataUrl, visionVerifyPrompt(first.text), timeoutMs);
+    const verified = await runGeminiVision(env, dataUrl, visionVerifyPrompt(first.text), timeoutMs, first.model.replace(/^gemini:/,''));
     if (verified.text) { text = unionTranscriptions(first.text, verified.text); model += " + verify:" + verified.model; }
   } catch (e) {
     try { await sysEvent(env, "warn", "ocr_failed", "gemini verify pass: " + String(e && e.message || e).slice(0, 120) + "; using first-pass reading, staff must check photo"); } catch (_) {}
@@ -505,16 +543,19 @@ async function runGeminiVisionChain(env, dataUrl, prompt, timeoutMs = 45000) {
       try { await sysEvent(env, "warn", "ocr_failed", "gemini missing-row recovery (" + missing.join(",") + "): " + String(e && e.message || e).slice(0, 120) + "; staff must check photo"); } catch (_) {}
     }
   }
-  return { text, error: "", model, missing_serials: missingSerials(text) };
+  return { text, error: "", model, missing_serials: missingSerials(text), fallback_reason: first.fallback_reason || "" };
 }
 async function runVisionChain(env, dataUrl, prompt, timeoutMs = 35000) {
+  let geminiError = "";
   if (env.GEMINI_API_KEY) {
     try { return await runGeminiVisionChain(env, dataUrl, prompt, Math.max(timeoutMs, 45000)); }
     catch (e) {
-      try { await sysEvent(env, "warn", "ocr_failed", "gemini vision: " + String(e && e.message || e).slice(0, 140) + "; falling back to Cloudflare vision chain / staff must check photo"); } catch (_) {}
-      if (!env.AI) return { text: "", error: "Gemini image reading failed (" + String(e && e.message || e).slice(0, 140) + ") and Cloudflare AI not configured", model: "" };
+      geminiError = String(e && e.message || e).slice(0, 320);
+      try { await sysEvent(env, "warn", "ocr_failed", "gemini vision: " + geminiError + "; falling back to Cloudflare vision chain / staff must check photo"); } catch (_) {}
+      if (!env.AI) return { text: "", error: "Gemini image reading failed (" + geminiError + ") and Cloudflare AI not configured", model: "", fallback_reason: geminiError };
     }
   }
+  const fbReason = geminiError ? "Gemini failed (" + geminiError + ") — Cloudflare fallback used, check photo carefully" : "";
   const errors = []; let first = null;
   for (const model of VISION_MODELS) {
     try {
@@ -533,11 +574,11 @@ async function runVisionChain(env, dataUrl, prompt, timeoutMs = 35000) {
   const verifyPrompt = visionVerifyPrompt(first.text);
   try {
     const verified = cleanOrderText(visionText(await runVisionModel(env, verifier, dataUrl, verifyPrompt, timeoutMs)), true);
-    if (verified) return { text: unionTranscriptions(first.text, verified), error: "", model: first.model + " + verify:" + verifier, missing_serials: missingSerials(unionTranscriptions(first.text, verified)) };
+    if (verified) return { text: unionTranscriptions(first.text, verified), error: "", model: first.model + " + verify:" + verifier, missing_serials: missingSerials(unionTranscriptions(first.text, verified)), fallback_reason: fbReason };
   } catch (e) {
     try { await sysEvent(env, "warn", "ocr_failed", "verify pass " + verifier.split("/").pop() + ": " + String(e && e.message || e).slice(0, 120) + "; using first-pass reading, staff must check photo"); } catch (_) {}
   }
-  return { text: first.text, error: "", model: first.model, missing_serials: missingSerials(first.text) };
+  return { text: first.text, error: "", model: first.model, missing_serials: missingSerials(first.text), fallback_reason: fbReason };
 }
 async function ocrImageDetailed(env, message) {
   const media = message.image || message.document || {};
@@ -555,12 +596,12 @@ async function ocrImageDetailed(env, message) {
     const mime = (fileRes.headers.get("content-type") || meta.mime_type || "image/jpeg").split(";")[0];
     const dataUrl = "data:" + mime + ";base64," + bytesToBase64(new Uint8Array(buf));
     const prompt = VISION_PROMPT;
-    const { text, error, model, missing_serials } = await runVisionChain(env, dataUrl, prompt);
+    const { text, error, model, missing_serials, fallback_reason } = await runVisionChain(env, dataUrl, prompt);
     if (!text) return fail(error || "Vision models returned no text");
     // Success is logged too: without this, Gemini-vs-fallback was
     // indistinguishable in System events (2027-01-01 diagnosis gap).
     try { await sysEvent(env, "info", "ocr_read", "Photo read by " + (model || "?") + ": " + text.split(/\n+/).filter(Boolean).length + " lines" + (missing_serials && missing_serials.length ? "; STILL MISSING serial(s) " + missing_serials.join(",") + " - staff must check photo" : "; no serial gaps")); } catch (_) {}
-    return { text, error:"", model, missing_serials: missing_serials || [] };
+    return { text, error:"", model, missing_serials: missing_serials || [], fallback_reason: fallback_reason || "" };
   } catch(e) { return fail("Image reading failed: "+String(e&&e.message||e).slice(0,150)); }
 }
 async function ocrImage(env, message) { return (await ocrImageDetailed(env, message)).text; }
@@ -826,7 +867,7 @@ export default {
   async fetch(request, env) {
     const url = new URL(request.url);
     if (request.method === "OPTIONS") return new Response(null,{headers:CORS});
-    if (url.pathname === "/health") return Response.json({ status: "ok", service: "Sangam Order Desk", version: "2027-01-01-gemini-vision-enumerated", webhook_signature_configured: !!env.META_APP_SECRET, whatsapp_sending_configured: !!(env.WHATSAPP_TOKEN && env.WHATSAPP_PHONE_ID), ai_configured: !!(env.AI||env.GEMINI_API_KEY), ai_provider: env.GEMINI_API_KEY ? "gemini-vision+cloudflare-fallback" : "cloudflare-vision-chain", gemini_configured: !!env.GEMINI_API_KEY, gemini_vision_model: env.GEMINI_VISION_MODEL || "gemini-2.5-flash", session_hours: SESSION_HOURS });
+    if (url.pathname === "/health") return Response.json({ status: "ok", service: "Sangam Order Desk", version: "2027-01-01-gemini-fallback-visible", webhook_signature_configured: !!env.META_APP_SECRET, whatsapp_sending_configured: !!(env.WHATSAPP_TOKEN && env.WHATSAPP_PHONE_ID), ai_configured: !!(env.AI||env.GEMINI_API_KEY), ai_provider: env.GEMINI_API_KEY ? "gemini-vision+cloudflare-fallback" : "cloudflare-vision-chain", gemini_configured: !!env.GEMINI_API_KEY, gemini_vision_model: env.GEMINI_VISION_MODEL || "gemini-2.5-flash", session_hours: SESSION_HOURS });
     if (url.pathname === "/" || url.pathname === "/website") return new Response("<!doctype html>\n<html lang=\"en\"><head><meta charset=\"utf-8\"><meta name=\"viewport\" content=\"width=device-width,initial-scale=1\">\n<title>Sangam Marketing Services | Office Supplies Wholesale Bengaluru</title>\n<meta name=\"description\" content=\"Sangam Marketing Services supplies office stationery, computer consumables, housekeeping, packing and pantry materials to businesses in Bengaluru.\">\n<style>body{font-family:Arial,sans-serif;margin:0;color:#17365d;line-height:1.6}header,main,footer{max-width:900px;margin:auto;padding:32px 20px}h1{font-size:42px;margin:8px 0}.tag{color:#3f69af;font-weight:bold}.grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(220px,1fr));gap:16px}.card{border:1px solid #d9eaf7;border-radius:14px;padding:18px}footer{background:#f4f8fc;max-width:none}footer div{max-width:900px;margin:auto}.todo{background:#fff2cc;padding:12px;border-radius:10px}</style></head>\n<body><header><p class=\"tag\">The Stationery World</p><h1>Sangam Marketing Services</h1><p>Wholesale supplier of office stationery, computer consumables, housekeeping, packing and pantry materials for businesses in Bengaluru.</p><p><strong>Original \u00b7 Honest \u00b7 Prompt Service</strong></p></header>\n<main><h2>What we supply</h2><div class=\"grid\">\n<section class=\"card\"><h3>Office Stationery</h3><p>Copier paper, pens, markers, files, folders, tapes, registers and desk essentials.</p></section>\n<section class=\"card\"><h3>Computer Consumables</h3><p>Toner, cartridges, storage media and computer accessories.</p></section>\n<section class=\"card\"><h3>Housekeeping</h3><p>Tissues, cleaning chemicals, cloths, mops, bins and hygiene supplies.</p></section>\n<section class=\"card\"><h3>Pantry</h3><p>Tea, coffee, packaged drinking water, biscuits, cups and pantry essentials.</p></section>\n<section class=\"card\"><h3>Packing Materials</h3><p>Wrap, covers, strapping and packing tools.</p></section>\n<section class=\"card\"><h3>Own Brands</h3><p>Quality products supplied through Sangam at optimised cost.</p></section></div>\n<h2>Contact</h2><p>Phone: <a href=\"tel:+919341236418\">+91 93412 36418</a></p><p class=\"todo\">Public business address and email to be copied from Meta before publishing, as approved by Deepika. WhatsApp ordering number is different and will be added after WhatsApp setup.</p></main>\n<footer><div><strong>Sangam Marketing Services</strong><br>Bengaluru, Karnataka, India</div></footer></body></html>\n", { headers: { "content-type": "text/html; charset=utf-8" } });
     if (url.pathname === "/privacy") return new Response(`<!doctype html><title>Sangam Order Desk Privacy Policy</title><main style="font-family:Arial;max-width:760px;margin:40px auto;line-height:1.6"><h1>Sangam Order Desk Privacy Policy</h1><p>Effective 27 December 2026.</p><p>Sangam Marketing Services uses Sangam Order Desk to receive and process WhatsApp order messages sent to Sangam, including message content, sender phone number/profile details provided by WhatsApp, order details and billing/rate history needed to fulfil orders and payment follow-up.</p><p>Data is used only to process orders, clarify items, prepare bills, provide service and meet legal/accounting duties. Data is not sold. Access is limited to authorised Sangam personnel and service providers needed to operate messaging/hosting.</p><p>Data is retained while needed for orders, accounts and legal records, then deleted or anonymised where practical. Customers may contact Sangam Marketing Services on +91 93412 36418 to request access, correction or deletion subject to legal/accounting retention.</p></main>`, { headers: { "content-type": "text/html; charset=utf-8" } });
     if (url.pathname === "/" || url.pathname === "/dashboard") return new Response(DASHBOARD, { headers: { "content-type": "text/html; charset=utf-8" } });
@@ -845,7 +886,7 @@ export default {
         const one = async q => { try { return await env.DB.prepare(q).first(); } catch(e) { return null; } };
         const many = async q => { try { return (await env.DB.prepare(q).all()).results || []; } catch(e) { return []; } };
         return jsonCors({
-          status: "ok", version: "2027-01-01-gemini-vision-enumerated",
+          status: "ok", version: "2027-01-01-gemini-fallback-visible",
           config: { webhook_signature_configured: !!env.META_APP_SECRET, whatsapp_sending_configured: !!(env.WHATSAPP_TOKEN && env.WHATSAPP_PHONE_ID), ai_configured: !!(env.AI||env.GEMINI_API_KEY), ai_provider: env.GEMINI_API_KEY ? "gemini-vision+cloudflare-fallback" : "cloudflare-vision-chain", gemini_configured: !!env.GEMINI_API_KEY, gemini_vision_model: env.GEMINI_VISION_MODEL || "gemini-2.5-flash", session_hours: SESSION_HOURS },
           counts: {
             inbox_messages: (await one("SELECT COUNT(*) AS n FROM inbox"))?.n ?? null,
@@ -886,7 +927,7 @@ export default {
         const media = msg.image || msg.document || {};
         if (!media.id) return jsonCors({error:"No photo media stored for this message — check the original WhatsApp chat", check_photo:true},{status:404});
         const caption = media.caption || "";
-        const { text: ocr, error, model: visionModel, missing_serials } = await ocrImageDetailed(env, msg);
+        const { text: ocr, error, model: visionModel, missing_serials, fallback_reason } = await ocrImageDetailed(env, msg);
         if (!ocr) {
           const stored = caption ? "[image with caption — image reading failed, check photo] " + caption : "[image received — image reading failed, check photo]";
           try{ await env.DB.prepare("UPDATE inbox SET body=? WHERE id=?").bind(stored, data.inbox_id).run(); }catch(e){}
@@ -897,7 +938,7 @@ export default {
         try{ await env.DB.prepare("UPDATE inbox SET body=? WHERE id=?").bind("[image order] " + combined, data.inbox_id).run(); }catch(e){}
         const lines = await parseWithCatalogue(env, data.customer || "", combined);
         await audit(env,"image_reread","inbox",data.inbox_id,data.customer||"",lines.length+" rows from photo reading by "+(visionModel||"?")+(missing_serials&&missing_serials.length?"; missing serial(s) "+missing_serials.join(","):""));
-        return jsonCors({ text: combined, ocr_text: ocr, lines, check_photo: !!(missing_serials && missing_serials.length), vision_model: visionModel || "", missing_serials: missing_serials || [] });
+        return jsonCors({ text: combined, ocr_text: ocr, lines, check_photo: !!(missing_serials && missing_serials.length) || !!fallback_reason, vision_model: visionModel || "", missing_serials: missing_serials || [], fallback_reason: fallback_reason || "" });
       }
       if (url.pathname === "/api/reply" && request.method === "POST") {
         const data = await request.json();
@@ -1050,4 +1091,4 @@ export default {
   }
 };
 
-export { parseOrder, parseOrderAI, applyTissueGuard, applyCategoryGuard, isOcrArtefact, isHeaderLine, orderLinesBySource, splitOrderText, cleanOrderText, combineCaptionOcr, mergeExistingWithOcr, dedupeLines, isProseLine, runVisionChain, VISION_MODELS, runGeminiVision, GEMINI_VISION_MODEL_DEFAULT, missingSerials, unionTranscriptions, reconcileWithSource, VISION_PROMPT };
+export { parseOrder, parseOrderAI, extractQtyUnit, applyTissueGuard, applyCategoryGuard, isOcrArtefact, isHeaderLine, orderLinesBySource, splitOrderText, cleanOrderText, combineCaptionOcr, mergeExistingWithOcr, dedupeLines, isProseLine, runVisionChain, VISION_MODELS, runGeminiVision, GEMINI_VISION_MODEL_DEFAULT, missingSerials, unionTranscriptions, reconcileWithSource, VISION_PROMPT };

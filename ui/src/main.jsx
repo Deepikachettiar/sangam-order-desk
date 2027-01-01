@@ -23,7 +23,12 @@ function App() {
   const [busy, setBusy] = useState('')
   const [photo, setPhoto] = useState(null)
   const [rereading, setRereading] = useState(null)
-  const [reviewBanner, setReviewBanner] = useState('') // {url} | {error} | {loading:true}
+  const [reviewBanner, setReviewBanner] = useState('')
+  const [companyForm, setCompanyForm] = useState(null) // {name, branch, error, saving}
+  const [catalogueForm, setCatalogueForm] = useState(null) // {row, name, category, unit, aliases, error, saving}
+  const [reviewError, setReviewError] = useState('')
+  const [waConfirm, setWaConfirm] = useState(false)
+  const [saving, setSaving] = useState(false)
   const [items, setItems] = useState([])
   const [search, setSearch] = useState('')
   const [dateFilter, setDateFilter] = useState('All')
@@ -140,14 +145,61 @@ function App() {
       const d = await r.json().catch(() => ({}))
       if (!r.ok) { setReviewBanner('Image reading failed — check photo. ' + (d.error || ('HTTP ' + r.status)) + ' Use View photo and type items manually, or try Re-read photo again.'); if (Array.isArray(d.lines) && d.lines.length) setLines(d.lines); setReview(prev => ({ ...(prev || { code }), code, inboxId: id, photoIds: [...new Set([...(prev?.photoIds || []), id])], imageFailed: true })); return }
       setLines(d.lines || []); setReview(prev => ({ ...(prev || {}), code, text: d.text || '', inboxId: id, open: openOrder(code), photoIds: [...new Set([...(prev?.photoIds || []), id])], imageFailed: false }))
-      setReviewBanner('Photo read again — ' + (d.lines || []).length + ' rows below, in photo order' + (d.vision_model ? ' (read by ' + d.vision_model + ')' : '') + ((d.missing_serials || []).length ? '. WARNING: serial row(s) ' + d.missing_serials.join(', ') + ' still missing — check the photo and add them manually.' : '. Check quantities/variants before saving.'))
+      setReviewBanner('Photo read again — ' + (d.lines || []).length + ' rows below, in photo order' + (d.vision_model ? ' (read by ' + d.vision_model + ')' : '') + (d.fallback_reason ? '. WARNING: ' + d.fallback_reason + '.' : '') + ((d.missing_serials || []).length ? ' WARNING: serial row(s) ' + d.missing_serials.join(', ') + ' still missing — check the photo and use Add item to add them manually.' : ' Check quantities/variants before saving.'))
       loadAll()
     } catch (e) { setReviewBanner('Image reading failed — check photo. ' + (e.message || e) + ' Use View photo and type items manually, or try Re-read photo again.') }
     finally { setRereading(null) }
   }
   async function saveOrder() {
-    const r = await fetch(API + '/api/orders', { method: 'POST', headers: headers(), body: JSON.stringify({ customer: review.code, text: review.text, lines, inbox_id: review.inboxId }) })
-    alert(await r.text()); loadAll(); setTab('orders')
+    setReviewError('')
+    if (!lines.length) { setReviewError('No items to save — use Add item to add a row first.'); return }
+    if (lines.some(l => !String(l.item || '').trim())) { setReviewError('One row has no item name — fill it or Remove that row.'); return }
+    setSaving(true)
+    try {
+      const r = await fetchWithTimeout(fetch, API + '/api/orders', { method: 'POST', headers: headers(), body: JSON.stringify({ customer: review.code, text: review.text, lines, inbox_id: review.inboxId }) }, 20000)
+      const t = await r.text()
+      if (!r.ok) { setReviewError('Save failed (HTTP ' + r.status + '): ' + t.slice(0, 200)); return }
+      setToast('Order saved: ' + t.slice(0, 120)); loadAll(); setTab('orders')
+    } catch (e) { setReviewError('Save failed (' + (e.message || e) + '). Check internet and try again.') }
+    finally { setSaving(false) }
+  }
+  function updateLine(i, patch) { setLines(prev => prev.map((l, j) => j === i ? { ...l, ...patch } : l)) }
+  function addBlankRow() {
+    setReviewError('')
+    setLines(prev => [...prev, { customer_text: '', item: '', subcategory: '', qty: '', unit: 'nos', rate: '', previous_rate: null, status: 'Needs confirmation', question: 'Manually added — fill item, qty, unit, then Confirm' }])
+    setToast('Blank row added at the bottom — fill item name, qty and unit')
+  }
+  // In-page forms replace prompt()/confirm(): native dialogs were silently
+  // suppressed in Deepika's tab, making Add to catalogue / Edit company look dead.
+  function openCatalogueForm(i) {
+    const l = lines[i]
+    const guess = String(l.customer_text || '').replace(/^\d{1,3}[.)]\s*/, '').replace(/\d+(\.\d+)?\s*(case|box|pkt|nos|kg|litre|ltr|spray|bundle|bottle|can|roll|ream)\b/gi, '').replace(/\s+/g, ' ').trim()
+    setCatalogueForm({ row: i, name: guess, category: 'Office Stationery', unit: l.unit || 'nos', aliases: String(l.customer_text || ''), error: '', saving: false })
+  }
+  async function submitCatalogueForm() {
+    const f = catalogueForm; if (!f) return
+    if (!f.name.trim()) { setCatalogueForm({ ...f, error: 'Enter the catalogue item name.' }); return }
+    setCatalogueForm({ ...f, saving: true, error: '' })
+    try {
+      const r = await fetchWithTimeout(fetch, API + '/api/items', { method: 'POST', headers: headers(), body: JSON.stringify({ name: f.name.trim(), category: f.category, subcategory: '', unit: f.unit || 'nos', aliases: f.aliases }) }, 20000)
+      if (!r.ok) { setCatalogueForm({ ...f, saving: false, error: 'Could not add (HTTP ' + r.status + '): ' + (await r.text()).slice(0, 160) }); return }
+      updateLine(f.row, { item: f.name.trim(), unit: f.unit || lines[f.row].unit, question: 'Added to catalogue — confirm qty/variant', status: 'Needs confirmation' })
+      setCatalogueForm(null); setToast('Added to catalogue: ' + f.name.trim()); loadCatalogue(true)
+    } catch (e) { setCatalogueForm({ ...f, saving: false, error: 'Could not add (' + (e.message || e) + '). Check internet and try again.' }) }
+  }
+  function openCompanyForm() {
+    const label = labels[review.code] || ''
+    setCompanyForm({ name: label.split(' — ')[0] || '', branch: label.split(' — ')[1] || '', error: '', saving: false })
+  }
+  async function submitCompanyForm() {
+    const f = companyForm; if (!f) return
+    if (!f.name.trim()) { setCompanyForm({ ...f, error: 'Enter the company / exact Tally ledger name.' }); return }
+    setCompanyForm({ ...f, saving: true, error: '' })
+    try {
+      const r = await fetchWithTimeout(fetch, API + '/api/customers', { method: 'PATCH', headers: headers(), body: JSON.stringify({ code: review.code, label: f.name.trim(), branch: f.branch.trim() }) }, 20000)
+      if (!r.ok) { setCompanyForm({ ...f, saving: false, error: 'Could not save (HTTP ' + r.status + '): ' + (await r.text()).slice(0, 160) }); return }
+      setCompanyForm(null); setToast('Company saved: ' + f.name.trim()); loadAll()
+    } catch (e) { setCompanyForm({ ...f, saving: false, error: 'Could not save (' + (e.message || e) + '). Check internet and try again.' }) }
   }
   async function setStatus(id, field, value) {
     await fetch(API + '/api/orders/' + id, { method: 'PATCH', headers: headers(), body: JSON.stringify({ [field]: value }) }); loadAll()
@@ -157,13 +209,6 @@ function App() {
     const branch = document.getElementById('br-' + code).value.trim()
     if (!name) return alert('Enter company name')
     await fetch(API + '/api/customers', { method: 'PATCH', headers: headers(), body: JSON.stringify({ code, label: name, branch }) }); loadAll()
-  }
-  async function addUnmatched(text) {
-    const name = prompt('Add to catalogue as:', text); if (!name) return
-    const category = prompt('Category:', 'Office Stationery') || ''
-    const unit = prompt('Unit (nos/pkt/box/case/kg):', 'nos') || 'nos'
-    const r = await fetch(API + '/api/items', { method: 'POST', headers: headers(), body: JSON.stringify({ name, category, subcategory: '', unit, aliases: text }) })
-    alert(r.ok ? 'Added to catalogue: ' + name : 'Could not add'); if (r.ok) loadCatalogue(true)
   }
 
   if (loading) return (<div className="login"><div><h1>Sangam Order Desk</h1><p>Loading your orders…</p><p className="meta">This should take a few seconds. If it cannot load, you will see a Retry option — it will not stay here.</p></div></div>)
@@ -230,23 +275,51 @@ function App() {
         </>}
         {tab === 'review' && <><h2>Order Review</h2>
           {!review ? <p>Open a customer from New Orders.</p> : <div className="card">
-            <b>Company: {(labels[review.code] || review.code).split(' — ')[0]}</b> <button onClick={async()=>{const co=prompt('Company name (exact Tally ledger name):',(labels[review.code]||'').split(' — ')[0]);if(!co)return;const br=prompt('Branch:',(labels[review.code]||'').split(' — ')[1]||'');await fetch(API+'/api/customers',{method:'PATCH',headers:headers(),body:JSON.stringify({code:review.code,label:co,branch:br||''})});loadAll()}}>Edit company / Tally name</button>{(labels[review.code]||'').includes(' — ') && <span> · Branch: {(labels[review.code]).split(' — ')[1]}</span>}<span className="meta"> · {review.code}</span>
+            <b>Company: {(labels[review.code] || review.code).split(' — ')[0]}</b>{' '}
+            <button type="button" onClick={openCompanyForm}>Edit company / Tally name</button>
+            {(labels[review.code]||'').includes(' — ') && <span> · Branch: {(labels[review.code]).split(' — ')[1]}</span>}<span className="meta"> · {review.code}</span>
+            {companyForm && <div className="clarify"><b>Edit company / exact Tally ledger name</b><br />
+              <input placeholder="Company name (exact Tally ledger name)" value={companyForm.name} onChange={e => setCompanyForm({ ...companyForm, name: e.target.value })} style={{minWidth:280}} />
+              <input placeholder="Branch" value={companyForm.branch} onChange={e => setCompanyForm({ ...companyForm, branch: e.target.value })} />
+              <button type="button" disabled={companyForm.saving} onClick={submitCompanyForm}>{companyForm.saving ? 'Saving…' : 'Save company'}</button>
+              <button type="button" onClick={() => setCompanyForm(null)}>Cancel</button>
+              {companyForm.error && <p className="err">{companyForm.error}</p>}</div>}
             <p className="meta">{review.open ? `Open order #${review.open.id} (${review.open.workflow_status}) — new items will be added to it.` : 'No open order — this will be a new order.'}</p>
-            {reviewBanner && <p className={/failed/i.test(reviewBanner) ? 'err' : 'meta'}>{reviewBanner}</p>}
-            {review.imageFailed && <p className="err">Photo not converted yet — click Re-read photo. If reading fails, check the photo and type the items manually. Do not confirm from the rows below alone.</p>}
-            {(review.photoIds || []).map(id => <span key={id}><button onClick={() => viewPhoto(id)}>View photo</button><button disabled={rereading===id} onClick={() => rereadPhoto(review.code, id, '')}>{rereading===id ? 'Reading photo…' : 'Re-read photo'}</button></span>)}
+            {reviewBanner && <p className={/failed|WARNING/i.test(reviewBanner) ? 'err' : 'meta'}>{reviewBanner}</p>}
+            {reviewError && <p className="err">{reviewError}</p>}
+            {review.imageFailed && <p className="err">Photo not converted yet — click Re-read photo. If reading fails, check the photo and use Add item to type items manually. Do not confirm from the rows below alone.</p>}
+            {(review.photoIds || []).map(id => <span key={id}><button type="button" onClick={() => viewPhoto(id)}>View photo</button><button type="button" disabled={rereading===id} onClick={() => rereadPhoto(review.code, id, '')}>{rereading===id ? 'Reading photo…' : 'Re-read photo'}</button></span>)}
+            <button type="button" onClick={addBlankRow}>+ Add item</button>
+            <datalist id="catalogueNames">{items.map((x,i) => <option key={i} value={x.name} />)}</datalist>
             <table><thead><tr><th>Item</th><th>Qty</th><th>Unit</th><th>Previous rate</th><th>Billing rate</th><th></th><th>Status</th></tr></thead>
-            <tbody>{lines.map((l, i) => <tr key={i} className={l.status.includes('Needs') ? 'warn' : ''}>
-              <td><b>{l.item}</b><br /><span className="meta">{l.customer_text}{l.pack_info ? ' · '+l.pack_info : ''}</span>
-                {l.item === 'Unmatched item' && <button onClick={() => addUnmatched(l.customer_text)}>Add to catalogue</button>}</td>
-              <td><input value={l.qty ?? ''} onChange={e => { const n = [...lines]; n[i].qty = parseFloat(e.target.value); setLines(n) }} /></td>
-              <td>{l.unit}</td><td>{l.previous_rate ?? '—'}</td>
-              <td><input value={l.rate ?? ''} onBlur={e => { const v = parseFloat(e.target.value); if (l.previous_rate != null && v !== l.previous_rate) { const n = [...lines]; n[i].store_default = confirm('Price changed. Store this updated price as the default for this customer?'); setLines(n) } }} onChange={e => { const n = [...lines]; n[i].rate = parseFloat(e.target.value); setLines(n) }} /></td>
-              <td><button onClick={() => setLines(lines.filter((_, j) => j !== i))}>Remove</button></td><td>{l.status}{l.brand_source==='remembered' && <><br /><span className="meta">Brand remembered from previous order</span></>}<br /><span className="meta">{l.question}</span>{l.status.includes('Needs') && <><br /><button onClick={() => { const n=[...lines]; n[i].status='Confirmed'; n[i].question=''; setLines(n) }}>Confirm</button></>}</td></tr>)}</tbody></table>
+            <tbody>{lines.map((l, i) => <tr key={i} className={String(l.status||'').includes('Needs') ? 'warn' : ''}>
+              <td><input list="catalogueNames" placeholder="Item name" value={l.item || ''} onChange={e => updateLine(i, { item: e.target.value })} style={{width:200}} /><br />
+                <span className="meta">{l.customer_text}{l.pack_info ? ' · '+l.pack_info : ''}</span>
+                {l.item === 'Unmatched item' && <><br /><button type="button" onClick={() => openCatalogueForm(i)}>Add to catalogue</button></>}</td>
+              <td><input inputMode="decimal" value={l.qty ?? ''} onChange={e => updateLine(i, { qty: e.target.value === '' ? '' : parseFloat(e.target.value) })} /></td>
+              <td><input value={l.unit || ''} onChange={e => updateLine(i, { unit: e.target.value })} style={{width:64}} /></td><td>{l.previous_rate ?? '—'}</td>
+              <td><input inputMode="decimal" value={l.rate ?? ''} onChange={e => updateLine(i, { rate: e.target.value === '' ? '' : parseFloat(e.target.value) })} />
+                {l.previous_rate != null && l.rate !== '' && l.rate != null && Number(l.rate) !== Number(l.previous_rate) && <label className="meta"><input type="checkbox" checked={!!l.store_default} onChange={e => updateLine(i, { store_default: e.target.checked })} style={{width:'auto'}} /> Store as this customer's default rate</label>}</td>
+              <td><button type="button" onClick={() => setLines(lines.filter((_, j) => j !== i))}>Remove</button></td>
+              <td>{l.status}{l.brand_source==='remembered' && <><br /><span className="meta">Brand remembered from previous order</span></>}<br /><span className="meta">{l.question}</span>{String(l.status||'').includes('Needs') && <><br /><button type="button" onClick={() => updateLine(i, { status: 'Confirmed', question: '' })}>Confirm</button></>}</td></tr>)}</tbody></table>
+            {lines.length === 0 && <p className="meta">No rows yet — click + Add item to add one manually.</p>}
+            <button type="button" onClick={addBlankRow}>+ Add item</button>
+            {catalogueForm && <div className="clarify"><b>Add to catalogue</b> <span className="meta">(from: {catalogueForm.aliases})</span><br />
+              <input placeholder="Catalogue item name" value={catalogueForm.name} onChange={e => setCatalogueForm({ ...catalogueForm, name: e.target.value })} style={{minWidth:240}} />
+              <input placeholder="Category" value={catalogueForm.category} onChange={e => setCatalogueForm({ ...catalogueForm, category: e.target.value })} />
+              <input placeholder="Unit (nos/pkt/box/case/kg)" value={catalogueForm.unit} onChange={e => setCatalogueForm({ ...catalogueForm, unit: e.target.value })} style={{width:110}} />
+              <button type="button" disabled={catalogueForm.saving} onClick={submitCatalogueForm}>{catalogueForm.saving ? 'Adding…' : 'Add to catalogue'}</button>
+              <button type="button" onClick={() => setCatalogueForm(null)}>Cancel</button>
+              {catalogueForm.error && <p className="err">{catalogueForm.error}</p>}</div>}
             {(() => { const sub = lines.reduce((s,l) => s + (parseFloat(l.qty)||0)*(parseFloat(l.rate)||0), 0); return <p><b>Subtotal Rs {sub.toFixed(2)} · GST 18% Rs {(sub*0.18).toFixed(2)} · Grand total Rs {(sub*1.18).toFixed(2)}</b></p> })()}
-            {lines.some(l=>l.status.includes('Needs')) && <button onClick={() => setLines(lines.map(l=>({...l,status:'Confirmed',question:''})))}>Mark all confirmed</button>}<button onClick={saveOrder}>Save order</button>
-            <button onClick={() => { const sub = lines.reduce((s,l) => s + (parseFloat(l.qty)||0)*(parseFloat(l.rate)||0), 0); const tax = sub * 0.18; const items = lines.map(l => '<ALLINVENTORYENTRIES.LIST><STOCKITEMNAME>' + l.item + '</STOCKITEMNAME><RATE>' + (l.rate||0) + '/' + (l.unit||'nos') + '</RATE><AMOUNT>' + ((parseFloat(l.qty)||0)*(parseFloat(l.rate)||0)).toFixed(2) + '</AMOUNT><ACTUALQTY>' + (l.qty||0) + ' ' + (l.unit||'nos') + '</ACTUALQTY><BILLEDQTY>' + (l.qty||0) + ' ' + (l.unit||'nos') + '</BILLEDQTY></ALLINVENTORYENTRIES.LIST>').join(''); const xml = '<?xml version="1.0" encoding="UTF-8"?><ENVELOPE><HEADER><TALLYREQUEST>Import Data</TALLYREQUEST></HEADER><BODY><IMPORTDATA><REQUESTDESC><REPORTNAME>Vouchers</REPORTNAME></REQUESTDESC><REQUESTDATA><TALLYMESSAGE><VOUCHER VCHTYPE="Sales" ACTION="Create"><DATE>' + new Date().toISOString().slice(0,10).replace(/-/g,'') + '</DATE><VOUCHERTYPENAME>Sales</VOUCHERTYPENAME><PARTYLEDGERNAME>' + (labels[review.code] || review.code) + '</PARTYLEDGERNAME><ISINVOICE>Yes</ISINVOICE>' + items + '<LEDGERENTRIES.LIST><LEDGERNAME>' + (labels[review.code] || review.code) + '</LEDGERNAME><ISDEEMEDPOSITIVE>Yes</ISDEEMEDPOSITIVE><AMOUNT>-' + (sub+tax).toFixed(2) + '</AMOUNT></LEDGERENTRIES.LIST><LEDGERENTRIES.LIST><LEDGERNAME>Sales</LEDGERNAME><ISDEEMEDPOSITIVE>No</ISDEEMEDPOSITIVE><AMOUNT>' + sub.toFixed(2) + '</AMOUNT></LEDGERENTRIES.LIST><LEDGERENTRIES.LIST><LEDGERNAME>CGST</LEDGERNAME><ISDEEMEDPOSITIVE>No</ISDEEMEDPOSITIVE><AMOUNT>' + (tax/2).toFixed(2) + '</AMOUNT></LEDGERENTRIES.LIST><LEDGERENTRIES.LIST><LEDGERNAME>SGST</LEDGERNAME><ISDEEMEDPOSITIVE>No</ISDEEMEDPOSITIVE><AMOUNT>' + (tax/2).toFixed(2) + '</AMOUNT></LEDGERENTRIES.LIST></VOUCHER></TALLYMESSAGE></REQUESTDATA></IMPORTDATA></BODY></ENVELOPE>'; const a = document.createElement('a'); a.href = URL.createObjectURL(new Blob([xml], { type: 'text/xml' })); a.download = 'sangam-tally.xml'; a.click() }}>Download Tally XML</button>
-            <button onClick={async () => { const summary = 'Namaste, Sangam Marketing Services received your order:\n' + lines.map(l => '- ' + l.item + (l.subcategory ? ' (' + l.subcategory + ')' : '') + ' x ' + (l.qty ?? '?') + ' ' + l.unit).join('\n') + '\nPlease confirm this is correct.'; if (!confirm('Send this WhatsApp message?\n\n' + summary)) return; const r = await fetch(API + '/api/reply', { method: 'POST', headers: headers(), body: JSON.stringify({ inbox_id: review.inboxId, text: summary }) }); alert(await r.text()) }}>Send confirmation on WhatsApp</button>
+            {lines.some(l=>String(l.status||'').includes('Needs')) && <button type="button" onClick={() => setLines(lines.map(l=>({...l,status:'Confirmed',question:''})))}>Mark all confirmed</button>}
+            <button type="button" disabled={saving} onClick={saveOrder}>{saving ? 'Saving…' : 'Save order'}</button>
+            <button type="button" onClick={() => { try { const sub = lines.reduce((s,l) => s + (parseFloat(l.qty)||0)*(parseFloat(l.rate)||0), 0); const tax = sub * 0.18; const esc = v => String(v||'').replace(/&/g,'&amp;').replace(/</g,'&lt;'); const itemsXml = lines.map(l => '<ALLINVENTORYENTRIES.LIST><STOCKITEMNAME>' + esc(l.item) + '</STOCKITEMNAME><RATE>' + (l.rate||0) + '/' + (l.unit||'nos') + '</RATE><AMOUNT>' + ((parseFloat(l.qty)||0)*(parseFloat(l.rate)||0)).toFixed(2) + '</AMOUNT><ACTUALQTY>' + (l.qty||0) + ' ' + (l.unit||'nos') + '</ACTUALQTY><BILLEDQTY>' + (l.qty||0) + ' ' + (l.unit||'nos') + '</BILLEDQTY></ALLINVENTORYENTRIES.LIST>').join(''); const xml = '<?xml version="1.0" encoding="UTF-8"?><ENVELOPE><HEADER><TALLYREQUEST>Import Data</TALLYREQUEST></HEADER><BODY><IMPORTDATA><REQUESTDESC><REPORTNAME>Vouchers</REPORTNAME></REQUESTDESC><REQUESTDATA><TALLYMESSAGE><VOUCHER VCHTYPE="Sales" ACTION="Create"><DATE>' + new Date().toISOString().slice(0,10).replace(/-/g,'') + '</DATE><VOUCHERTYPENAME>Sales</VOUCHERTYPENAME><PARTYLEDGERNAME>' + esc(labels[review.code] || review.code) + '</PARTYLEDGERNAME><ISINVOICE>Yes</ISINVOICE>' + itemsXml + '<LEDGERENTRIES.LIST><LEDGERNAME>' + esc(labels[review.code] || review.code) + '</LEDGERNAME><ISDEEMEDPOSITIVE>Yes</ISDEEMEDPOSITIVE><AMOUNT>-' + (sub+tax).toFixed(2) + '</AMOUNT></LEDGERENTRIES.LIST><LEDGERENTRIES.LIST><LEDGERNAME>Sales</LEDGERNAME><ISDEEMEDPOSITIVE>No</ISDEEMEDPOSITIVE><AMOUNT>' + sub.toFixed(2) + '</AMOUNT></LEDGERENTRIES.LIST><LEDGERENTRIES.LIST><LEDGERNAME>CGST</LEDGERNAME><ISDEEMEDPOSITIVE>No</ISDEEMEDPOSITIVE><AMOUNT>' + (tax/2).toFixed(2) + '</AMOUNT></LEDGERENTRIES.LIST><LEDGERENTRIES.LIST><LEDGERNAME>SGST</LEDGERNAME><ISDEEMEDPOSITIVE>No</ISDEEMEDPOSITIVE><AMOUNT>' + (tax/2).toFixed(2) + '</AMOUNT></LEDGERENTRIES.LIST></VOUCHER></TALLYMESSAGE></REQUESTDATA></IMPORTDATA></BODY></ENVELOPE>'; const a = document.createElement('a'); a.href = URL.createObjectURL(new Blob([xml], { type: 'text/xml' })); a.download = 'sangam-tally.xml'; a.click(); setToast('Tally XML downloaded') } catch (e) { setReviewError('Tally XML failed: ' + (e.message || e)) } }}>Download Tally XML</button>
+            <button type="button" onClick={() => setWaConfirm(true)}>Send confirmation on WhatsApp</button>
+            {waConfirm && <div className="clarify"><b>Send this WhatsApp message?</b>
+              <p>{'Namaste, Sangam Marketing Services received your order:\n' + lines.map(l => '- ' + l.item + (l.subcategory ? ' (' + l.subcategory + ')' : '') + ' x ' + (l.qty ?? '?') + ' ' + l.unit).join('\n') + '\nPlease confirm this is correct.'}</p>
+              <button type="button" onClick={async () => { setWaConfirm(false); setReviewError(''); try { const summary = 'Namaste, Sangam Marketing Services received your order:\n' + lines.map(l => '- ' + l.item + (l.subcategory ? ' (' + l.subcategory + ')' : '') + ' x ' + (l.qty ?? '?') + ' ' + l.unit).join('\n') + '\nPlease confirm this is correct.'; const r = await fetchWithTimeout(fetch, API + '/api/reply', { method: 'POST', headers: headers(), body: JSON.stringify({ inbox_id: review.inboxId, text: summary }) }, 20000); const t = await r.text(); if (!r.ok) setReviewError('WhatsApp send failed (HTTP ' + r.status + '): ' + t.slice(0,200)); else setToast('WhatsApp confirmation sent') } catch (e) { setReviewError('WhatsApp send failed (' + (e.message || e) + ')') } }}>Yes, send</button>
+              <button type="button" onClick={() => setWaConfirm(false)}>Cancel</button></div>}
           </div>}
         </>}
         {tab === 'catalogue' && <><h2>Catalogue ({items.length} items)</h2><button onClick={() => loadCatalogue(true)}>Refresh catalogue</button><div className="card"><b>Chettiar — Our Brand ({items.filter(x=>x.category.includes('Chettiar')).length})</b>{items.filter(x=>x.category.includes('Chettiar')).map((x,i)=><div key={i}>{x.name} · {x.subcategory} · {x.unit}</div>)}</div>
