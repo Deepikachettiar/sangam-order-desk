@@ -210,8 +210,8 @@ console.log(pass + ' checks passed (with 54-row re-read guard)')
   }
   try {
     const g = await runVisionChain({ GEMINI_API_KEY: 'test', DB: db, AI: cfAI }, 'data:image/jpeg;base64,AAAA', 'Transcribe every line')
-    ok(g.text.includes('Elaichi 2 pkt') && /gemini:gemini-2.5-flash/.test(g.model) && /verify:/.test(g.model), 'gemini primary two-pass, got ' + g.model + ' ' + g.text)
-    ok(geminiCalls.length === 2 && geminiCalls[0][0].includes('gemini-2.5-flash:generateContent'), 'gemini model endpoint called twice')
+    ok(g.text.includes('Elaichi 2 pkt') && /gemini:gemini-3.5-flash-lite/.test(g.model) && /verify:/.test(g.model), 'gemini primary two-pass, got ' + g.model + ' ' + g.text)
+    ok(geminiCalls.length === 2 && geminiCalls[0][0].includes('models/gemini-3.5-flash-lite:generateContent'), 'gemini model endpoint called twice')
     // failure -> Cloudflare fallback
     globalThis.fetch = async () => Response.json({ error: { message: 'quota' } }, { status: 429 })
     const fb = await runVisionChain({ GEMINI_API_KEY: 'test', DB: db, AI: cfAI }, 'data:image/jpeg;base64,AAAA', 'x')
@@ -223,7 +223,7 @@ console.log(pass + ' checks passed (with 54-row re-read guard)')
     ok(!called && /Cloudflare fallback/.test(nk.text), 'no gemini key -> Cloudflare only')
     // health shape via worker fetch
     const h = await (await worker.fetch(new Request('https://w/health'), { DB: db, AI: cfAI })).json()
-    ok(h.gemini_configured === false && h.version === '2027-01-01-gemini-fallback-visible', 'health gemini_configured false until key added')
+    ok(h.gemini_configured === false && h.version === '2027-01-01-gemini-3.5-flash-lite' && h.gemini_vision_model === 'gemini-3.5-flash-lite', 'health gemini_configured false until key added')
     const h2 = await (await worker.fetch(new Request('https://w/health'), { DB: db, AI: cfAI, GEMINI_API_KEY: 'x' })).json()
     ok(h2.gemini_configured === true && /gemini-vision/.test(h2.ai_provider), 'health gemini configured with key')
   } finally { globalThis.fetch = realF }
@@ -300,17 +300,31 @@ import { extractQtyUnit } from './src/index.js'
   // Gemini primary 429 -> lite succeeds, reason surfaced
   const realF=globalThis.fetch
   globalThis.fetch=async(url)=>{
-    if(String(url).includes('flash-lite')) return Response.json({candidates:[{content:{parts:[{text:'1. Sugar 5 pkt\n2. Harpic 2 nos'}]}}]})
-    if(String(url).includes('gemini-2.5-flash:')) return Response.json({error:{status:'RESOURCE_EXHAUSTED',message:'quota exceeded'}},{status:429})
+    if(String(url).includes('gemini-3.6-flash')) return Response.json({candidates:[{content:{parts:[{text:'1. Sugar 5 pkt\n2. Harpic 2 nos'}]}}]})
+    if(String(url).includes('gemini-3.5-flash-lite:')) return Response.json({error:{status:'RESOURCE_EXHAUSTED',message:'quota exceeded'}},{status:429})
     return Response.json({candidates:[{content:{parts:[{text:'1. Sugar 5 pkt\n2. Harpic 2 nos'}]}}]})
   }
   try{
     const g=await runVisionChain({GEMINI_API_KEY:'t',DB:db,AI:{run:async()=>({response:'cf line 1 nos'})}},'data:image/jpeg;base64,AAAA','Transcribe')
-    ok(/flash-lite/.test(g.model) && /RESOURCE_EXHAUSTED/.test(g.fallback_reason||''),'lite retry succeeds + primary error visible: '+g.model+' | '+g.fallback_reason)
+    ok(/gemini-3\.6-flash/.test(g.model) && /RESOURCE_EXHAUSTED/.test(g.fallback_reason||''),'lite retry succeeds + primary error visible: '+g.model+' | '+g.fallback_reason)
     // both fail -> Cloudflare + reason
     globalThis.fetch=async()=>Response.json({error:{status:'RESOURCE_EXHAUSTED',message:'quota exceeded'}},{status:429})
     const fb=await runVisionChain({GEMINI_API_KEY:'t',DB:db,AI:{run:async()=>({response:'cf line 1 nos'})}},'data:image/jpeg;base64,AAAA','x')
     ok(/cf line/.test(fb.text) && /Gemini failed/.test(fb.fallback_reason||'') && /429/.test(fb.fallback_reason),'CF fallback carries exact Gemini reason')
   } finally { globalThis.fetch=realF }
   console.log(pass+' checks passed (with urgent fallback/qty/buttons backend)')
+}
+
+// 2027-01-01: gemini-2.5-* 404 for new users -> 3.5-flash-lite; meta prose guard.
+import { GEMINI_VISION_MODEL_DEFAULT, GEMINI_VISION_FALLBACK_DEFAULT, VISION_PROMPT } from './src/index.js'
+{
+  ok(GEMINI_VISION_MODEL_DEFAULT==='gemini-3.5-flash-lite','primary model 3.5-flash-lite')
+  ok(GEMINI_VISION_FALLBACK_DEFAULT==='gemini-3.6-flash','fallback model 3.6-flash')
+  ok(/ONLY the numbered item lines/.test(VISION_PROMPT) && /NEVER write the count/.test(VISION_PROMPT),'prompt: only item lines, no count prose')
+  const meta=['Highest Serial Number: 16','Rows: 16','Verification: all rows present','Serial sequence 1-16, no gaps','Row count matches the highest serial','Total count: 16','16. Harpic 2 nos','Sugar 5 pkt'].join('\n')
+  const cleaned=cleanOrderText(meta,true)
+  ok(!/Highest|Verification|Serial sequence|Row count|Rows:|Total count/.test(cleaned),'meta/count prose dropped: '+cleaned)
+  ok(/Harpic/.test(cleaned)&&/Sugar/.test(cleaned),'real rows survive meta guard')
+  ok(parseOrder(meta).length===2,'meta lines never become rows')
+  console.log(pass+' checks passed (with gemini 3.5 model + meta guard)')
 }
