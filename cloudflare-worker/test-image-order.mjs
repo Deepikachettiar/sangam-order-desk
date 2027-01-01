@@ -98,7 +98,7 @@ try {
   const rr = await worker.fetch(new Request('https://w/api/reread-image',{method:'POST',headers:{'x-dashboard-key':'test-key','content-type':'application/json'},body:JSON.stringify({inbox_id:9,customer:'CUST-002',existing_text:'[image received - human check - media id stored]\nChettiar tissue 5 nos'})}), env2)
   const rd = await rr.json()
   ok(rr.status===200, 'reread 200, got '+rr.status+' '+JSON.stringify(rd).slice(0,200))
-  ok(rd.lines.length===23, 'reread rows = 22 OCR (caption deduped) + 1 existing, got '+rd.lines.length)
+  ok(rd.lines.length===22, 'reread REPLACES old rows: 22 OCR (caption deduped), existing not appended, got '+rd.lines.length)
   ok(rd.lines[0].customer_text==='Sugar 5 kg', 'reread first row is photo first line')
   ok(!rd.lines.some(l=>/human check|media id/.test(l.customer_text)), 'no placeholder row in reread')
   ok(env2._updates.some(u=>u.startsWith('[image order] Sugar 5 kg')), 'OCR reading stored in inbox')
@@ -163,3 +163,31 @@ const wrong = applyCategoryGuard([
  {customer_text:'Paper glasses 2 pkt',item:'Garbage Cover Medium',status:'Ready to review',question:''}])
 ok(wrong.every(l=>l.item==='Unmatched item'&&l.status==='Needs confirmation'), 'wrong-category AI matches rejected')
 console.log(pass + ' checks passed (with OCR artefact guard)')
+
+// 54-row re-read regression: Details: heading, item/Quantity split rows,
+// Note: prose summary, old rows appended as duplicates.
+import { dedupeLines, isProseLine } from './src/index.js'
+const items54 = [
+ ['Sugar','5 kg'],['Taj Mahal tea bags','2 pkt'],['Bisleri water 250 ml','4 case'],
+ ['Paper plates','3 pkt'],['Flachi','1 pkt'],['Papar Glow paper glasses','2 pkt'],
+ ['Godrej Aer room spray','5 sprays'],['Tissue rolls','5 nos'],['Toilet tissue','5 nos'],
+ ['Chettiar tissue','5 nos'],['Mop refill','2 nos'],['Floor cleaner','5 litre'],
+ ['Glass cleaner','1 can'],['Harpic toilet cleaner','2 nos'],['Phenyl','1 litre'],
+ ['Soap','6 nos'],['Handwash','2 nos'],['Garbage covers','3 pkt'],['Check cloth','4 nos']]
+const ocr54 = ['Details:',
+ ...items54.flatMap(([n,q])=>[n,'Quantity: '+q]),
+ 'Note: The list includes various cleaning supplies and pantry items.',
+ 'Quantities range from 1 to 6 across the items.',
+ 'Overall this is a housekeeping order with cleaning supplies.'].join('\n')
+const clean54 = parseOrder(ocr54)
+ok(clean54.length>=16 && clean54.length<=19, '54-row transcript -> 16-19 clean rows, got '+clean54.length+' '+JSON.stringify(clean54.map(l=>l.customer_text)))
+ok(!clean54.some(l=>/^(details|note|quantity)\b/i.test(l.customer_text)), 'no Details/Note/Quantity rows')
+ok(!clean54.some(l=>/includes various|quantities range|cleaning supplies/i.test(l.customer_text)), 'no prose summary rows')
+ok(clean54[0].item==='Sugar' && clean54[0].qty===5 && clean54[0].unit==='kg', 'Quantity line merged into Sugar 5 kg')
+ok(clean54.find(l=>/chettiar/i.test(l.customer_text)).item==='Chettiar Tissue Roll', 'Chettiar row intact in photo order position')
+ok(cleanOrderText('Sugar - Quantity: 5 kg')==='Sugar 5 kg', 'inline Quantity label stripped')
+ok(isProseLine('Note: includes various items') && !isProseLine('Notebook 200 pages 10 nos'), 'prose detector, notebook safe')
+const dup = dedupeLines([...clean54, ...clean54])
+ok(dup.length===clean54.length, 'same item+qty+unit deduped across passes')
+ok(combineCaptionOcr('Chettiar tissue 5 nos\nNew caption item 1 nos', ocr54).split('\n').filter(l=>/chettiar/i.test(l)).length===1, 'caption line already in photo deduped')
+console.log(pass + ' checks passed (with 54-row re-read guard)')

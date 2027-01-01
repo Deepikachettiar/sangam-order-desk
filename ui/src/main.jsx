@@ -208,7 +208,7 @@ function App() {
               <p>{rows.slice(0, 4).map(x => String(x.body||'').replace(/\[(?:image|document)[^\]]*(?:human check|image reading failed)[^\]]*\]/gi,'Photo order — check photo / Re-read photo').split('\n').filter(l => !/^(company name|branch|name)\s*:/i.test(l.trim())).join('\n')).join('\n').split('\n').filter((l,i,a) => { const n = s => s.toLowerCase().replace(/s\b/g,'').replace(/\s+/g,' ').trim(); return a.findIndex(x => n(x) === n(l)) === i }).join('\n')}</p>
               <p className="meta">{new Date(rows[0].created_at + 'Z').toLocaleString('en-IN', { timeZone: 'Asia/Kolkata' })}</p>
               {rows.filter(x => x.kind === 'image' || x.kind === 'document').map(x =>
-                <span key={x.id}><button onClick={() => viewPhoto(x.id)}>View photo</button><button disabled={rereading===x.id} onClick={() => rereadPhoto(code, x.id, rows.filter(y=>y.kind==='text').map(y=>y.body).reverse().join('\n'))}>{rereading===x.id ? 'Reading photo…' : 'Re-read photo'}</button></span>)}
+                <span key={x.id}><button onClick={() => viewPhoto(x.id)}>View photo</button><button disabled={rereading===x.id} onClick={() => rereadPhoto(code, x.id, '')}>{rereading===x.id ? 'Reading photo…' : 'Re-read photo'}</button></span>)}
               {rows.filter(x => x.kind === 'audio').map(x =>
                 <button key={x.id} onClick={async () => { const r = await fetch(API + '/api/transcribe', { method: 'POST', headers: headers(), body: JSON.stringify({ inbox_id: x.id }) }); const d = await r.json(); if (d.text) { const pr = await fetch(API + '/api/parse', { method: 'POST', headers: headers(), body: JSON.stringify({ customer: code, text: d.text }) }); setLines(await pr.json()); setReview({ code, text: d.text, inboxId: x.id }); setTab('review') } else alert('Transcription failed') }}>Transcribe voice</button>)}
               <button onClick={() => openCustomer(code, rows)}>{busy===code?'Opening…':'Open order'}</button>
@@ -234,7 +234,7 @@ function App() {
             <p className="meta">{review.open ? `Open order #${review.open.id} (${review.open.workflow_status}) — new items will be added to it.` : 'No open order — this will be a new order.'}</p>
             {reviewBanner && <p className={/failed/i.test(reviewBanner) ? 'err' : 'meta'}>{reviewBanner}</p>}
             {review.imageFailed && <p className="err">Photo not converted yet — click Re-read photo. If reading fails, check the photo and type the items manually. Do not confirm from the rows below alone.</p>}
-            {(review.photoIds || []).map(id => <span key={id}><button onClick={() => viewPhoto(id)}>View photo</button><button disabled={rereading===id} onClick={() => rereadPhoto(review.code, id, review.text || '')}>{rereading===id ? 'Reading photo…' : 'Re-read photo'}</button></span>)}
+            {(review.photoIds || []).map(id => <span key={id}><button onClick={() => viewPhoto(id)}>View photo</button><button disabled={rereading===id} onClick={() => rereadPhoto(review.code, id, '')}>{rereading===id ? 'Reading photo…' : 'Re-read photo'}</button></span>)}
             <table><thead><tr><th>Item</th><th>Qty</th><th>Unit</th><th>Previous rate</th><th>Billing rate</th><th></th><th>Status</th></tr></thead>
             <tbody>{lines.map((l, i) => <tr key={i} className={l.status.includes('Needs') ? 'warn' : ''}>
               <td><b>{l.item}</b><br /><span className="meta">{l.customer_text}{l.pack_info ? ' · '+l.pack_info : ''}</span>
