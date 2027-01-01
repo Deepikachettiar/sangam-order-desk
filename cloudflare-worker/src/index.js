@@ -17,7 +17,10 @@ const ALIASES = [
   [/parle\s*g/i, "Parle-G Biscuits", "Confirm pack size"],
   [/bourbon/i, "Bourbon Biscuits", "Confirm pack size"],
   [/taj\s*mahal.*tea|tea.*taj\s*mahal/i, "TEADIPS BAG TAJMAHAL 100PKT", "Confirm tea bag pack count"],
-  [/elaichi|cardamom/i, "ELAICHI", "Confirm packet weight"],
+  [/elaichi|flachi|cardamom/i, "ELAICHI", "Confirm elaichi (handwriting may read FLACHI) and packet weight"],
+  [/pickle/i, "PICKLE", "Confirm pickle type and packet weight"],
+  [/ketchup/i, "KISSAN KETCHUP", "Confirm ketchup brand and pack size"],
+  [/harpic/i, "Harpic Power", "Confirm Harpic type and size"],
   [/paper\s*plates?/i, "Paper Plate", "Confirm size/pack"],
   [/paper\s*glass/i, "Paper Cup - water", "Confirm paper glass capacity (ml) and pack"],
   [/garbage\s*covers?/i, "Garbage Cover Medium", "Confirm garbage cover size"],
@@ -47,6 +50,17 @@ const ALIASES = [
 const UNIT_RE = /(\d+(?:\.\d+)?)\s*(?:x\s*)?(case|cases|box|boxes|pckt|pckts|pkt|pkts|packet|packets|pack|packs|nos|no|pieces|piece|pcs|bundle|bundles|bottle|bottles|can|cans|roll|rolls|ream|reams|kg|litre|litres|liter|liters|ltr|ltrs|spray|sprays|dozen|set|sets|pair|pairs)\b/i;
 
 
+function isHeaderLine(line) {
+  const t = String(line || "").trim().toLowerCase().replace(/[|]/g, " ").replace(/\s+/g, " ");
+  if (!t) return true;
+  // Table column headers / letterhead titles are never order rows, even if a
+  // fuzzy catalogue match (e.g. White Chalk) can be found for a header word.
+  if (/^(s\.?\s?no|sl\.?\s?no|sr\.?\s?no|serial( no)?|#)\b/.test(t) && /\b(item|particulars|description|product|qty|quantity|unit|rate|amount)\b/.test(t)) return true;
+  if (/\b(particulars|item name|description of goods)\b/.test(t) && /\b(qty|quantity|unit|rate|amount|nos)\b/.test(t) && !/\d+\s*(kg|pkt|nos|box|case|litre|ltr|spray)/.test(t)) return true;
+  if (/^(item|items|particulars|description|product|qty|quantity|unit|rate|amount)(\s+(item|items|particulars|description|product|qty|quantity|unit|rate|amount|name|no|number))*$/.test(t)) return true;
+  if (/^(purchase order|order list|order form|indent|requisition|quotation|estimate|proforma invoice|tax invoice|delivery challan)\b/.test(t) && !/\d+\s*(kg|pkt|nos|box|case|litre|ltr|spray)/.test(t)) return true;
+  return false;
+}
 function isProseLine(line) {
   const t = String(line || "").trim();
   if (/^(note|notes|summary|remarks?|overall|in summary)\b\s*[:\-]?/i.test(t)) return true;
@@ -55,7 +69,7 @@ function isProseLine(line) {
   if (t.split(/\s+/).length > 9 && /\b(includes|contains|shows|various|overall|supplies)\b/i.test(t) && !UNIT_RE.test(t)) return true;
   return false;
 }
-function cleanOrderText(text) {
+function cleanOrderText(text, keepSerial = false) {
   const raw = String(text || "")
     .replace(/^\s*\[image order\]\s*/i, "")
     .replace(/\[(?:image|document|audio|voice|video|message)(?: with caption)?\s*(?:received)?\s*[-—]\s*(?:human check|image reading failed, check photo)(?:\s*-\s*media id stored)?\]\s*/gi, "")
@@ -73,13 +87,25 @@ function cleanOrderText(text) {
       if (out.length) out[out.length - 1] = (out[out.length - 1] + " " + qtyOnly[1].trim()).trim();
       continue; // quantity-only line is never its own row
     }
+    // Wrapped quantity/unit on its own line ("Paper glass" / "2 pkt", or
+    // "Paper glass 2" / "pkt") merges into the previous item, never a row.
+    if (/^\d+(?:\.\d+)?\s*(case|cases|box|boxes|pckt|pckts|pkt|pkts|packet|packets|pack|packs|nos|no|pieces|piece|pcs|bundle|bundles|bottle|bottles|can|cans|roll|rolls|ream|reams|kg|litre|litres|liter|liters|ltr|ltrs|spray|sprays|dozen|set|sets|pair|pairs)\.?$/i.test(line)
+        || /^(case|box|pkt|packet|pack|nos|bundle|bottle|can|roll|ream|kg|litre|ltr|spray|dozen|set|pair)\.?$/i.test(line)) {
+      if (out.length && !/\d+\s*(case|box|pkt|packet|pack|nos|bundle|bottle|can|roll|ream|kg|litre|ltr|spray|dozen|set|pair)\.?$/i.test(out[out.length - 1]))
+        out[out.length - 1] = (out[out.length - 1] + " " + line).trim();
+      continue;
+    }
+    if (isHeaderLine(line)) continue;
     const details = line.match(/^details?\s*:\s*(.*)$/i);
     if (details) { line = details[1].trim(); if (!line) continue; }
     if (isProseLine(line)) continue;
     if (/^(corrected\s+)?(transcription|transcript|order lines|order list|items|draft transcription|verified transcription)\s*:?$/i.test(line)) continue;
     if (/^\d{1,3}\s*[.)\]:-]?$/.test(line)) continue;
     if (/^\[?unclear\]?$/i.test(line)) continue;
-    line = line.replace(/^\d{1,3}\s*[.)]\s+/, "").replace(/^[-•*]\s+/, "").trim();
+    const serial = line.match(/^(\d{1,3})\s*[.)]\s+(.+)$/);
+    if (serial) line = keepSerial ? serial[1] + ". " + serial[2].trim() : serial[2].trim();
+    line = line.replace(/^[-•*]\s+/, "").trim();
+    if (isHeaderLine(line.replace(/^\d{1,3}\.\s+/, ""))) continue;
     // Inline label: "Sugar - Quantity: 5 kg" -> "Sugar 5 kg"
     line = line.replace(/\s*[-–—:]?\s*\b(?:quantity|qty)\s*[:\-]\s*(?=\d)/i, " ").replace(/\s+/g, " ").trim();
     if (!line || /^\[?unclear\]?$/i.test(line) || isProseLine(line)) continue;
@@ -89,7 +115,7 @@ function cleanOrderText(text) {
 }
 function isOcrArtefact(x) {
   const t = String(x || "").replace(/\*\*/g, "").trim();
-  return !t || isProseLine(t) || /^(details?|quantity|qty)\s*:/i.test(t) || /^(corrected\s+)?(transcription|transcript|order lines|order list|items)\s*:?$/i.test(t)
+  return !t || isHeaderLine(t) || isProseLine(t) || /^(details?|quantity|qty)\s*:/i.test(t) || /^(corrected\s+)?(transcription|transcript|order lines|order list|items)\s*:?$/i.test(t)
     || /^\d{1,3}\s*[.)\]:-]?$/.test(t) || /^\[?unclear\]?$/i.test(t);
 }
 // Category guardrails: a fuzzy/AI match from the wrong category is worse
@@ -131,11 +157,34 @@ function dedupeLines(lines) {
   }
   return out;
 }
+function serialOf(line) { const m = String(line || "").match(/^\s*(\d{1,3})\s*[.)]\s+/); return m ? Number(m[1]) : null; }
+function missingSerials(text) {
+  const nums = [...new Set(String(text || "").split(/\n+/).map(serialOf).filter(n => n != null))].sort((a, b) => a - b);
+  if (nums.length < 3) return [];
+  const have = new Set(nums), out = [];
+  for (let i = nums[0]; i <= nums[nums.length - 1]; i++) if (!have.has(i)) out.push(i);
+  return out;
+}
+// Union of two transcriptions: verify pass may correct/add, never shrink.
+// Serial-numbered lines key by serial (later text wins); others dedupe.
+function unionTranscriptions(a, b) {
+  const bySerial = new Map(), rest = [], seen = new Set();
+  for (const src of [a, b]) for (const raw of cleanOrderText(src, true).split(/\n+/)) {
+    const line = raw.trim(); if (!line) continue;
+    const n = serialOf(line);
+    if (n != null) bySerial.set(n, line);
+    else { const k = dedupeKey(line); if (!seen.has(k)) { seen.add(k); rest.push(line); } }
+  }
+  const serialLines = [...bySerial.entries()].sort((x, y) => x[0] - y[0]).map(x => x[1]);
+  // Unserialled lines that duplicate a serial line's content are dropped.
+  const serialKeys = new Set(serialLines.map(l => dedupeKey(l.replace(/^\d{1,3}\.\s+/, ""))));
+  return [...serialLines, ...rest.filter(l => !serialKeys.has(dedupeKey(l)))].join("\n");
+}
 function combineCaptionOcr(caption, ocr) {
   const lines=[]; const seen=new Set();
-  for(const part of [ocr, caption]) for(const raw of cleanOrderText(part).split(/\n+/)) {
+  for(const part of [ocr, caption]) for(const raw of cleanOrderText(part, part === ocr).split(/\n+/)) {
     const line=raw.trim(); if(!line) continue;
-    const key=dedupeKey(line); if(seen.has(key)) continue; seen.add(key); lines.push(line);
+    const key=dedupeKey(line.replace(/^\d{1,3}\.\s+/, "")); if(seen.has(key)) continue; seen.add(key); lines.push(line);
   }
   return lines.join("\n");
 }
@@ -251,6 +300,20 @@ function orderLinesBySource(lines, text) {
   return (lines || []).map((l, i) => [pos(l), i, l]).sort((a, b) => a[0] - b[0] || a[1] - b[1]).map(x => x[2]);
 }
 
+// Every transcribed source line must survive parsing. AI rows that dropped
+// a line (pickle/ketchup/Harpic) get that line back from the rule parser,
+// in source order, Needs-confirmation preserved.
+function reconcileWithSource(aiRows, text) {
+  const fallback = parseOrder(text);
+  const norm = x => normLine(String(x || "").replace(/^\d{1,3}\.\s+/, ""));
+  const represented = f => (aiRows || []).some(r => {
+    const a = norm(r.customer_text), b = norm(f.customer_text);
+    return a && b && (a === b || a.includes(b) || b.includes(a)
+      || (normLine(r.item) === normLine(f.item) && Number(r.qty) === Number(f.qty) && String(r.unit || "") === String(f.unit || "")));
+  });
+  const missing = fallback.filter(f => !represented(f));
+  return orderLinesBySource(dedupeLines([...(aiRows || []), ...missing]), text);
+}
 async function parseOrderAI(env, text) {
   text = cleanOrderText(text); if(!text) return [];
   const rawLines = text.split(/\n+/).map(x=>x.trim()).filter(Boolean);
@@ -265,15 +328,20 @@ async function parseOrderAIChunk(env, text) {
   const fallback = parseOrder(text);
   if ((!env.AI && !env.GEMINI_API_KEY) || !text) return fallback;
   try {
-    let cand=""; try{ const words=[...new Set(text.toLowerCase().replace(/[^a-z0-9 ]/g," ").split(/\s+/).filter(x=>x.length>2))].slice(0,40); const rows=(await env.DB.prepare("SELECT name FROM catalogue_items").all()).results||[]; const scored=rows.map(r=>({n:r.name,s:words.filter(x=>r.name.toLowerCase().includes(x)).length})).filter(x=>x.s>0).sort((a,b)=>b.s-a.s).slice(0,40); cand=scored.map(x=>x.n).join(" | "); }catch(e){}
-    const prompt = `You read wholesale office-supplies orders sent on WhatsApp in India. Split the message into order lines. Ignore greetings, filler, and identity lines like company name/branch/person name. For each line return customer_text (exact original line), item (standard product name), subcategory (brand, size like A4/A3, GSM, pages, colour, type - joined with " \u00b7 ", empty if none), qty (number or null), unit (nos/pkt/box/case/bundle/bottle/kg/litre/spray/ream/roll/can or empty; pckt means pkt, 5 Sprays means qty 5 unit spray, 5 Litre means qty 5 unit litre). Never return rows for headings like Corrected Transcription, line numbers, or [unclear] alone. Never match across categories: elaichi is pantry not marker, Vim is cleaning not Aer freshener, tissue is not files/folders, paper glasses are not garbage covers, question (what staff must confirm, empty if clear). "200 pages 10 nos" means subcategory 200 pages, qty 10 nos. "5 pieces" means qty 5 nos. Map item to the EXACT catalogue name from this candidate list when it matches (brand is part of item name, e.g. Chettiar tissue -> Chettiar Tissue Roll): ${cand}. Ignore stop words like hi, a new order, please send. Reply ONLY with a JSON array, no other text. Message: ${JSON.stringify(text)}`;
+    let cand=""; try{ const syn={flachi:'elaichi',papar:'paper',glasses:'glass',ketchap:'ketchup'}; const words=[...new Set(text.toLowerCase().replace(/[^a-z0-9 ]/g," ").split(/\s+/).filter(x=>x.length>2).map(x=>syn[x]||x))].slice(0,60); const rows=(await env.DB.prepare("SELECT name FROM catalogue_items").all()).results||[]; const scored=rows.map(r=>({n:r.name,s:words.filter(x=>r.name.toLowerCase().includes(x)).length})).filter(x=>x.s>0).sort((a,b)=>b.s-a.s).slice(0,40); cand=scored.map(x=>x.n).join(" | "); }catch(e){}
+    const prompt = `You read wholesale office-supplies orders sent on WhatsApp in India. Split the message into order lines. Return EXACTLY one row per input line, in input order, never drop or merge a line (count the input lines first and match that count; a line you cannot match is Unmatched item with a question, not omitted). Ignore greetings, filler, table header rows (S.No/Particulars/Qty) and identity lines like company name/branch/person name. Handwriting misreads: FLACHI is elaichi, keep customer_text exact and ask to confirm. For each line return customer_text (exact original line), item (standard product name), subcategory (brand, size like A4/A3, GSM, pages, colour, type - joined with " \u00b7 ", empty if none), qty (number or null), unit (nos/pkt/box/case/bundle/bottle/kg/litre/spray/ream/roll/can or empty; pckt means pkt, 5 Sprays means qty 5 unit spray, 5 Litre means qty 5 unit litre). Never return rows for headings like Corrected Transcription, line numbers, or [unclear] alone. Never match across categories: elaichi is pantry not marker, Vim is cleaning not Aer freshener, tissue is not files/folders, paper glasses are not garbage covers, question (what staff must confirm, empty if clear). "200 pages 10 nos" means subcategory 200 pages, qty 10 nos. "5 pieces" means qty 5 nos. Map item to the EXACT catalogue name from this candidate list when it matches (brand is part of item name, e.g. Chettiar tissue -> Chettiar Tissue Roll): ${cand}. Ignore stop words like hi, a new order, please send. Reply ONLY with a JSON array, no other text. Message: ${JSON.stringify(text)}`;
     let raw = "";
     if (env.GEMINI_API_KEY) {
       const model = env.GEMINI_MODEL || "gemini-2.5-flash-lite";
-      const gr = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent`, { method:"POST", headers:{"Content-Type":"application/json","x-goog-api-key":env.GEMINI_API_KEY}, body: JSON.stringify({contents:[{parts:[{text:prompt}]}], generationConfig:{temperature:0, maxOutputTokens:1800}}) });
-      const gj = await gr.json(); raw = gj?.candidates?.[0]?.content?.parts?.map(p=>p.text||"").join("") || "";
-      if (!raw) throw new Error("gemini empty");
-    } else {
+      const gr = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent`, { method:"POST", headers:{"Content-Type":"application/json","x-goog-api-key":env.GEMINI_API_KEY}, body: JSON.stringify({contents:[{parts:[{text:prompt}]}], generationConfig:{temperature:0, maxOutputTokens:4000}}) });
+      const gj = await gr.json().catch(() => ({})); raw = gj?.candidates?.[0]?.content?.parts?.map(p=>p.text||"").join("") || "";
+      if (!gr.ok || !raw) {
+        const why = "gemini parse HTTP " + gr.status + ": " + String(gj?.error?.message || "empty").slice(0, 120);
+        try { await sysEvent(env, "warn", "ai_parse_fallback", why + "; trying Cloudflare text models"); } catch (_) {}
+        raw = "";
+      }
+    }
+    if (!raw && env.AI) {
       for (const model of ["@cf/meta/llama-3.3-70b-instruct-fp8-fast","@cf/meta/llama-3.1-8b-instruct"]) {
         try { const out = await Promise.race([env.AI.run(model, { messages: [{ role: "user", content: prompt }], max_tokens: 1800 }), new Promise((_,rej)=>setTimeout(()=>rej(new Error("ai timeout")),9000))]);
           raw = typeof out === "string" ? out : (out.response || out.choices?.[0]?.message?.content || "");
@@ -283,9 +351,9 @@ async function parseOrderAIChunk(env, text) {
     const match = raw.match(/\[[\s\S]*\]/); if (!match) return fallback;
     const rows = JSON.parse(match[0]);
     if (!Array.isArray(rows) || !rows.length) return fallback;
-    if (fallback.length >= 5 && rows.length < Math.ceil(fallback.length * 0.7)) return fallback;
+    if (fallback.length >= 5 && rows.length < Math.ceil(fallback.length * 0.5)) return fallback;
     const segs = splitOrderText(text).filter(s=>!/^(a\s+)?new order$/i.test(s.trim()));
-    return dedupeLines(orderLinesBySource(applyCategoryGuard(applyTissueGuard(rows.filter(r=>!isOcrArtefact(r.customer_text||r.item)).map((r,idx) => {
+    return reconcileWithSource(applyCategoryGuard(applyTissueGuard(rows.filter(r=>!isOcrArtefact(r.customer_text||r.item)).map((r,idx) => {
       const seg = String(r.customer_text || "").trim() || segs[idx] || segs.find(s=>String(r.item||"").toLowerCase().split(/\s+/).some(w=>w.length>3&&s.toLowerCase().includes(w))) || String(r.item||"");
       let item = String(r.item || "Unmatched item"), sub = String(r.subcategory || ""), q = String(r.question || "");
       if (/chettiar\s*tissue/i.test(seg)) { item="Chettiar Tissue Roll"; sub=""; q=""; }
@@ -297,8 +365,8 @@ async function parseOrderAIChunk(env, text) {
       return { customer_text: seg, item, subcategory: sub,
       qty, unit,
       status: q ? "Needs confirmation" : "Ready to review", question: q };
-    }))), text));
-  } catch(e) { await sysEvent(env,"warn","ai_parse_fallback","AI order parsing failed; rule parser used"); return fallback; }
+    }))), text);
+  } catch(e) { try { await sysEvent(env,"warn","ai_parse_fallback","AI order parsing failed ("+String(e&&e.message||e).slice(0,140)+"); rule parser used"); } catch(_){} return fallback; }
 }
 
 async function sendWhatsApp(env, to, text) {
@@ -338,8 +406,11 @@ async function parseWithCatalogue(env, customer, text) {
   let custom = { results: [] };
   try { custom = await env.DB.prepare("SELECT name,aliases FROM catalogue_items").all(); } catch(e) {}
   for (const l of lines) if (l.item === "Unmatched item") {
-    let hit = (custom.results || []).find(c => [c.name, ...(c.aliases || "").split(",")].some(a => a.trim().length > 2 && normLine(l.customer_text).includes(normLine(a))));
-    if (!hit) { const words = normLine(l.customer_text).split(/\s+/).filter(w => w.length >= 4 && !["pkt","box","case","nos","please","send","add","check","human","image","received","media","stored","unclear","corrected"].includes(w)); let best = 0; for (const c of custom.results || []) { const cwords = normLine(c.name).split(/\s+/); const score = words.filter(w => cwords.some(cw => cw === w || cw === w.replace(/s$/,"") || w === cw.replace(/s$/,""))).length; if (score > best) { best = score; hit = c; } } if (!best) hit = null; }
+    const ctNorm = " " + normLine(l.customer_text) + " ";
+    let hit = (custom.results || []).find(c => [c.name, ...(c.aliases || "").split(",")].some(a => { const an = normLine(a); return an.length > 3 && ctNorm.includes(" " + an + " "); }));
+    if (!hit) { const generic = ["pkt","box","case","nos","please","send","add","check","human","image","received","media","stored","unclear","corrected","white","paper","item","items","quantity","particulars","description","product","unit","rate","amount","name","glass","glasses","cleaner","tissue","roll","rolls","pack","packet","bottle","water","confirm"];
+      const words = normLine(l.customer_text).split(/\s+/).filter(w => w.length >= 4 && !generic.includes(w)); let best = 0, bestWord = ""; for (const c of custom.results || []) { const cwords = normLine(c.name).split(/\s+/); const matched = words.filter(w => cwords.some(cw => cw === w || cw === w.replace(/s$/,"") || w === cw.replace(/s$/,""))); if (matched.length > best) { best = matched.length; bestWord = matched[0] || ""; hit = c; } }
+      if (best < 2 && !(best === 1 && bestWord.length >= 5 && hit && normLine(hit.name).split(/\s+/).length <= 2)) hit = null; }
     if (hit) { l.item = hit.name; l.question = "Matched from catalogue - confirm exact variant"; l.status = "Needs confirmation"; }
   }
   for(const l of lines){ if(/chettiar\s*tissue/i.test(l.customer_text)){l.item="Chettiar Tissue Roll";l.subcategory="";l.question="";l.status="Ready to review";} if(/mo[bp]\s*refill/i.test(l.customer_text)){l.item="Mop Refill";l.question="";l.status="Ready to review";} }
@@ -391,6 +462,11 @@ async function runVisionModel(env, model, dataUrl, prompt, timeoutMs) {
 // accepted free-tier data use on 2027-01-01 ("iam ok with this": content may
 // be used to improve Google products with human review). Key lives only as a
 // Worker secret, never chat/GitHub. Any failure falls back to Cloudflare chain.
+const VISION_PROMPT = "Transcribe this wholesale order photo EXACTLY, line by line, top to bottom. FIRST count the order rows and note the highest serial number if the list is numbered. Then output EVERY order row exactly once, in photo order, prefixed with its serial number as 'N. ' (use the printed/handwritten serial; if rows are unnumbered, number them sequentially 1, 2, 3...). Before finishing, check your serial sequence has NO gaps and the row count matches your first count; re-scan the photo for any missing serial. Do NOT summarise, merge, skip or invent items. Preserve item wording, brand/size, quantity and unit exactly; quantity and unit on the SAME line as the item (merge a wrapped quantity from the next line, e.g. 'Paper glass' over '2 pkt' becomes one line). Common Indian wholesale words that handwriting makes ambiguous: elaichi (not FLACHI), pickle, ketchup, Harpic, paper glass, tissue roll - read the letters carefully and mark [unclear] if unsure rather than guessing a different word. If crossed out and corrected, write corrected value + [corrected]. IGNORE the table header row (S.No / Particulars / Item / Qty / Unit), letterhead, shop/company name, address, date, greetings and page numbers - never output them as rows. Output ONLY plain numbered order lines: NO heading, NO 'Quantity:' labels, NO Note:/Summary:/prose, NO markdown/bullets, [unclear] only inline after the unclear word, no explanation.";
+function visionVerifyPrompt(draft) {
+  const missing = missingSerials(draft);
+  return "You are verifying a transcription of a wholesale order photo. Compare the draft below against the photo LINE BY LINE, top to bottom. FIRST count the order rows in the photo and the highest serial number. Output the corrected transcription only: every order row exactly once, in photo order, prefixed 'N. ' with its serial number, preserving item wording, brand/size, quantity and unit exactly, quantity/unit on the SAME line as the item. Add any row the draft missed" + (missing.length ? " - the draft is MISSING serial number(s) " + missing.join(", ") + ", find those rows in the photo" : "") + ", remove any row not in the photo, fix misread words/quantities/units (elaichi not FLACHI; check pickle, ketchup, Harpic, paper glass letter by letter), keep [corrected] for crossed-out corrections, mark unreadable words [unclear] instead of guessing. Check your final serial sequence has no gaps. IGNORE table header row (S.No/Particulars/Qty), letterhead, company/branch/person identity lines, date and page numbers. Output ONLY plain numbered order lines: NO heading, NO 'Quantity:' labels, NO Note:/Summary:/prose, NO markdown/bullets, [unclear] only inline.\n\nDraft transcription:\n" + draft;
+}
 const GEMINI_VISION_MODEL_DEFAULT = "gemini-2.5-flash";
 async function runGeminiVision(env, dataUrl, prompt, timeoutMs = 45000) {
   const model = env.GEMINI_VISION_MODEL || GEMINI_VISION_MODEL_DEFAULT;
@@ -399,25 +475,37 @@ async function runGeminiVision(env, dataUrl, prompt, timeoutMs = 45000) {
   const res = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent`, {
     method: "POST",
     headers: { "Content-Type": "application/json", "x-goog-api-key": env.GEMINI_API_KEY },
-    body: JSON.stringify({ contents: [{ parts: [{ text: prompt }, { inline_data: { mime_type: m[1], data: m[2] } }] }], generationConfig: { temperature: 0, maxOutputTokens: 2500 } }),
+    body: JSON.stringify({ contents: [{ parts: [{ text: prompt }, { inline_data: { mime_type: m[1], data: m[2] } }] }], generationConfig: { temperature: 0, maxOutputTokens: 6000, thinkingConfig: { thinkingBudget: 1024 } } }),
     signal: AbortSignal.timeout(timeoutMs)
   });
   const j = await res.json().catch(() => ({}));
   if (!res.ok) throw new Error("gemini vision HTTP " + res.status + ": " + String(j?.error?.message || "").slice(0, 120));
-  const text = cleanOrderText((j?.candidates?.[0]?.content?.parts || []).map(x => x.text || "").join("\n"));
-  if (!text) throw new Error("gemini vision returned no text");
+  const text = cleanOrderText((j?.candidates?.[0]?.content?.parts || []).map(x => x.text || "").join("\n"), true);
+  if (!text) throw new Error("gemini vision returned no text (finish=" + (j?.candidates?.[0]?.finishReason || j?.promptFeedback?.blockReason || "?") + ")");
   return { text, model: "gemini:" + model };
 }
 async function runGeminiVisionChain(env, dataUrl, prompt, timeoutMs = 45000) {
   const first = await runGeminiVision(env, dataUrl, prompt, timeoutMs);
-  const verifyPrompt = "You are verifying a transcription of a wholesale order photo. Compare the draft below against the photo LINE BY LINE, top to bottom. Output the corrected transcription only: every order line on its own line, in photo order, preserving item wording, brand/size, quantity and unit exactly. Add any line the draft missed, remove any line not in the photo, fix misread quantities/units, keep [corrected] for crossed-out corrections, and mark anything you cannot read confidently with [unclear] instead of guessing. Ignore logos, greetings, company/branch/person identity lines and page numbers. Output ONLY plain order lines, quantity and unit on the SAME line as the item (e.g. 'Sugar 5 kg'): NO heading, NO 'Quantity:' labels, NO Note:/Summary:/prose, NO line numbers, NO markdown/bullets, [unclear] only inline.\n\nDraft transcription:\n" + first.text;
+  let text = first.text, model = first.model;
   try {
-    const verified = await runGeminiVision(env, dataUrl, verifyPrompt, timeoutMs);
-    if (verified.text) return { text: verified.text, error: "", model: first.model + " + verify:" + verified.model };
+    const verified = await runGeminiVision(env, dataUrl, visionVerifyPrompt(first.text), timeoutMs);
+    if (verified.text) { text = unionTranscriptions(first.text, verified.text); model += " + verify:" + verified.model; }
   } catch (e) {
     try { await sysEvent(env, "warn", "ocr_failed", "gemini verify pass: " + String(e && e.message || e).slice(0, 120) + "; using first-pass reading, staff must check photo"); } catch (_) {}
   }
-  return { text: first.text, error: "", model: first.model };
+  // Deterministic gap check: numbered list with missing serials gets one
+  // focused recovery pass for exactly those rows, merged by serial.
+  const missing = missingSerials(text);
+  if (missing.length) {
+    try {
+      const rec = await runGeminiVision(env, dataUrl,
+        "This wholesale order photo is a numbered list. Rows " + missing.join(", ") + " were missed in transcription. Look at the photo again, find ONLY row(s) " + missing.join(", ") + " by their serial numbers, and output each as 'N. item quantity unit' exactly as written, quantity/unit on the same line. If a row truly does not exist in the photo, output nothing for it. No heading, no prose, no other rows.\n\nRows already read:\n" + text, timeoutMs);
+      if (rec.text) { text = unionTranscriptions(text, rec.text); model += " + recover:" + missing.join(","); }
+    } catch (e) {
+      try { await sysEvent(env, "warn", "ocr_failed", "gemini missing-row recovery (" + missing.join(",") + "): " + String(e && e.message || e).slice(0, 120) + "; staff must check photo"); } catch (_) {}
+    }
+  }
+  return { text, error: "", model, missing_serials: missingSerials(text) };
 }
 async function runVisionChain(env, dataUrl, prompt, timeoutMs = 35000) {
   if (env.GEMINI_API_KEY) {
@@ -430,7 +518,7 @@ async function runVisionChain(env, dataUrl, prompt, timeoutMs = 35000) {
   const errors = []; let first = null;
   for (const model of VISION_MODELS) {
     try {
-      const text = cleanOrderText(visionText(await runVisionModel(env, model, dataUrl, prompt, timeoutMs)));
+      const text = cleanOrderText(visionText(await runVisionModel(env, model, dataUrl, prompt, timeoutMs)), true);
       if (!text) throw new Error("returned no text");
       first = { text, model }; break;
     } catch (e) {
@@ -442,14 +530,14 @@ async function runVisionChain(env, dataUrl, prompt, timeoutMs = 35000) {
   if (!first) return { text: "", error: "Image reading failed on all vision models (" + errors.join("; ") + ")", model: "" };
   // Pass 2: a different model checks the transcript against the photo.
   const verifier = VISION_MODELS.find(m => m !== first.model);
-  const verifyPrompt = "You are verifying a transcription of a wholesale order photo. Compare the draft below against the photo LINE BY LINE, top to bottom. Output the corrected transcription only: every order line on its own line, in photo order, preserving item wording, brand/size, quantity and unit exactly. Add any line the draft missed, remove any line not in the photo, fix misread quantities/units, keep [corrected] for crossed-out corrections, and mark anything you cannot read confidently with [unclear] instead of guessing. Ignore logos, greetings, company/branch/person identity lines and page numbers. Output ONLY plain order lines, quantity and unit on the SAME line as the item (e.g. 'Sugar 5 kg'): NO heading (never write Corrected Transcription or Details:), NO 'Quantity:' labels or separate quantity lines, NO Note:/Summary:/prose explanation, NO line numbers, NO markdown/bullets, [unclear] only inline after the unclear word, never alone.\n\nDraft transcription:\n" + first.text;
+  const verifyPrompt = visionVerifyPrompt(first.text);
   try {
-    const verified = cleanOrderText(visionText(await runVisionModel(env, verifier, dataUrl, verifyPrompt, timeoutMs)));
-    if (verified) return { text: verified, error: "", model: first.model + " + verify:" + verifier };
+    const verified = cleanOrderText(visionText(await runVisionModel(env, verifier, dataUrl, verifyPrompt, timeoutMs)), true);
+    if (verified) return { text: unionTranscriptions(first.text, verified), error: "", model: first.model + " + verify:" + verifier, missing_serials: missingSerials(unionTranscriptions(first.text, verified)) };
   } catch (e) {
     try { await sysEvent(env, "warn", "ocr_failed", "verify pass " + verifier.split("/").pop() + ": " + String(e && e.message || e).slice(0, 120) + "; using first-pass reading, staff must check photo"); } catch (_) {}
   }
-  return { text: first.text, error: "", model: first.model };
+  return { text: first.text, error: "", model: first.model, missing_serials: missingSerials(first.text) };
 }
 async function ocrImageDetailed(env, message) {
   const media = message.image || message.document || {};
@@ -466,10 +554,13 @@ async function ocrImageDetailed(env, message) {
     const buf = await fileRes.arrayBuffer();
     const mime = (fileRes.headers.get("content-type") || meta.mime_type || "image/jpeg").split(";")[0];
     const dataUrl = "data:" + mime + ";base64," + bytesToBase64(new Uint8Array(buf));
-    const prompt = "Transcribe this wholesale order photo EXACTLY, line by line, top to bottom. Do NOT summarise, merge, skip or invent items. Output EVERY handwritten/printed order line on its own line, preserving the original order, item wording, brand/size, quantity and unit exactly as written. Include long lists in full (20+ lines if present). If a quantity/unit is crossed out and corrected, write the corrected value and add [corrected]. If a word or quantity is unclear, write your best reading followed by [unclear]. Ignore logos, greetings, company/branch/person identity lines and page numbers. Output ONLY plain order lines, quantity and unit on the SAME line as the item (e.g. 'Sugar 5 kg'): NO heading (never write Details:), NO 'Quantity:' labels or separate quantity lines, NO Note:/Summary:/prose explanation, NO line numbers, NO markdown/bullets, [unclear] only inline after the unclear word, never alone, no explanation.";
-    const { text, error, model } = await runVisionChain(env, dataUrl, prompt);
+    const prompt = VISION_PROMPT;
+    const { text, error, model, missing_serials } = await runVisionChain(env, dataUrl, prompt);
     if (!text) return fail(error || "Vision models returned no text");
-    return { text, error:"", model };
+    // Success is logged too: without this, Gemini-vs-fallback was
+    // indistinguishable in System events (2027-01-01 diagnosis gap).
+    try { await sysEvent(env, "info", "ocr_read", "Photo read by " + (model || "?") + ": " + text.split(/\n+/).filter(Boolean).length + " lines" + (missing_serials && missing_serials.length ? "; STILL MISSING serial(s) " + missing_serials.join(",") + " - staff must check photo" : "; no serial gaps")); } catch (_) {}
+    return { text, error:"", model, missing_serials: missing_serials || [] };
   } catch(e) { return fail("Image reading failed: "+String(e&&e.message||e).slice(0,150)); }
 }
 async function ocrImage(env, message) { return (await ocrImageDetailed(env, message)).text; }
@@ -735,7 +826,7 @@ export default {
   async fetch(request, env) {
     const url = new URL(request.url);
     if (request.method === "OPTIONS") return new Response(null,{headers:CORS});
-    if (url.pathname === "/health") return Response.json({ status: "ok", service: "Sangam Order Desk", version: "2027-01-01-gemini-vision", webhook_signature_configured: !!env.META_APP_SECRET, whatsapp_sending_configured: !!(env.WHATSAPP_TOKEN && env.WHATSAPP_PHONE_ID), ai_configured: !!(env.AI||env.GEMINI_API_KEY), ai_provider: env.GEMINI_API_KEY ? "gemini-vision+cloudflare-fallback" : "cloudflare-vision-chain", gemini_configured: !!env.GEMINI_API_KEY, gemini_vision_model: env.GEMINI_VISION_MODEL || "gemini-2.5-flash", session_hours: SESSION_HOURS });
+    if (url.pathname === "/health") return Response.json({ status: "ok", service: "Sangam Order Desk", version: "2027-01-01-gemini-vision-enumerated", webhook_signature_configured: !!env.META_APP_SECRET, whatsapp_sending_configured: !!(env.WHATSAPP_TOKEN && env.WHATSAPP_PHONE_ID), ai_configured: !!(env.AI||env.GEMINI_API_KEY), ai_provider: env.GEMINI_API_KEY ? "gemini-vision+cloudflare-fallback" : "cloudflare-vision-chain", gemini_configured: !!env.GEMINI_API_KEY, gemini_vision_model: env.GEMINI_VISION_MODEL || "gemini-2.5-flash", session_hours: SESSION_HOURS });
     if (url.pathname === "/" || url.pathname === "/website") return new Response("<!doctype html>\n<html lang=\"en\"><head><meta charset=\"utf-8\"><meta name=\"viewport\" content=\"width=device-width,initial-scale=1\">\n<title>Sangam Marketing Services | Office Supplies Wholesale Bengaluru</title>\n<meta name=\"description\" content=\"Sangam Marketing Services supplies office stationery, computer consumables, housekeeping, packing and pantry materials to businesses in Bengaluru.\">\n<style>body{font-family:Arial,sans-serif;margin:0;color:#17365d;line-height:1.6}header,main,footer{max-width:900px;margin:auto;padding:32px 20px}h1{font-size:42px;margin:8px 0}.tag{color:#3f69af;font-weight:bold}.grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(220px,1fr));gap:16px}.card{border:1px solid #d9eaf7;border-radius:14px;padding:18px}footer{background:#f4f8fc;max-width:none}footer div{max-width:900px;margin:auto}.todo{background:#fff2cc;padding:12px;border-radius:10px}</style></head>\n<body><header><p class=\"tag\">The Stationery World</p><h1>Sangam Marketing Services</h1><p>Wholesale supplier of office stationery, computer consumables, housekeeping, packing and pantry materials for businesses in Bengaluru.</p><p><strong>Original \u00b7 Honest \u00b7 Prompt Service</strong></p></header>\n<main><h2>What we supply</h2><div class=\"grid\">\n<section class=\"card\"><h3>Office Stationery</h3><p>Copier paper, pens, markers, files, folders, tapes, registers and desk essentials.</p></section>\n<section class=\"card\"><h3>Computer Consumables</h3><p>Toner, cartridges, storage media and computer accessories.</p></section>\n<section class=\"card\"><h3>Housekeeping</h3><p>Tissues, cleaning chemicals, cloths, mops, bins and hygiene supplies.</p></section>\n<section class=\"card\"><h3>Pantry</h3><p>Tea, coffee, packaged drinking water, biscuits, cups and pantry essentials.</p></section>\n<section class=\"card\"><h3>Packing Materials</h3><p>Wrap, covers, strapping and packing tools.</p></section>\n<section class=\"card\"><h3>Own Brands</h3><p>Quality products supplied through Sangam at optimised cost.</p></section></div>\n<h2>Contact</h2><p>Phone: <a href=\"tel:+919341236418\">+91 93412 36418</a></p><p class=\"todo\">Public business address and email to be copied from Meta before publishing, as approved by Deepika. WhatsApp ordering number is different and will be added after WhatsApp setup.</p></main>\n<footer><div><strong>Sangam Marketing Services</strong><br>Bengaluru, Karnataka, India</div></footer></body></html>\n", { headers: { "content-type": "text/html; charset=utf-8" } });
     if (url.pathname === "/privacy") return new Response(`<!doctype html><title>Sangam Order Desk Privacy Policy</title><main style="font-family:Arial;max-width:760px;margin:40px auto;line-height:1.6"><h1>Sangam Order Desk Privacy Policy</h1><p>Effective 27 December 2026.</p><p>Sangam Marketing Services uses Sangam Order Desk to receive and process WhatsApp order messages sent to Sangam, including message content, sender phone number/profile details provided by WhatsApp, order details and billing/rate history needed to fulfil orders and payment follow-up.</p><p>Data is used only to process orders, clarify items, prepare bills, provide service and meet legal/accounting duties. Data is not sold. Access is limited to authorised Sangam personnel and service providers needed to operate messaging/hosting.</p><p>Data is retained while needed for orders, accounts and legal records, then deleted or anonymised where practical. Customers may contact Sangam Marketing Services on +91 93412 36418 to request access, correction or deletion subject to legal/accounting retention.</p></main>`, { headers: { "content-type": "text/html; charset=utf-8" } });
     if (url.pathname === "/" || url.pathname === "/dashboard") return new Response(DASHBOARD, { headers: { "content-type": "text/html; charset=utf-8" } });
@@ -754,7 +845,7 @@ export default {
         const one = async q => { try { return await env.DB.prepare(q).first(); } catch(e) { return null; } };
         const many = async q => { try { return (await env.DB.prepare(q).all()).results || []; } catch(e) { return []; } };
         return jsonCors({
-          status: "ok", version: "2027-01-01-gemini-vision",
+          status: "ok", version: "2027-01-01-gemini-vision-enumerated",
           config: { webhook_signature_configured: !!env.META_APP_SECRET, whatsapp_sending_configured: !!(env.WHATSAPP_TOKEN && env.WHATSAPP_PHONE_ID), ai_configured: !!(env.AI||env.GEMINI_API_KEY), ai_provider: env.GEMINI_API_KEY ? "gemini-vision+cloudflare-fallback" : "cloudflare-vision-chain", gemini_configured: !!env.GEMINI_API_KEY, gemini_vision_model: env.GEMINI_VISION_MODEL || "gemini-2.5-flash", session_hours: SESSION_HOURS },
           counts: {
             inbox_messages: (await one("SELECT COUNT(*) AS n FROM inbox"))?.n ?? null,
@@ -795,7 +886,7 @@ export default {
         const media = msg.image || msg.document || {};
         if (!media.id) return jsonCors({error:"No photo media stored for this message — check the original WhatsApp chat", check_photo:true},{status:404});
         const caption = media.caption || "";
-        const { text: ocr, error } = await ocrImageDetailed(env, msg);
+        const { text: ocr, error, model: visionModel, missing_serials } = await ocrImageDetailed(env, msg);
         if (!ocr) {
           const stored = caption ? "[image with caption — image reading failed, check photo] " + caption : "[image received — image reading failed, check photo]";
           try{ await env.DB.prepare("UPDATE inbox SET body=? WHERE id=?").bind(stored, data.inbox_id).run(); }catch(e){}
@@ -805,8 +896,8 @@ export default {
         const combined = combineCaptionOcr(caption, ocr); // replace stored reading; existing_text/old rows never appended
         try{ await env.DB.prepare("UPDATE inbox SET body=? WHERE id=?").bind("[image order] " + combined, data.inbox_id).run(); }catch(e){}
         const lines = await parseWithCatalogue(env, data.customer || "", combined);
-        await audit(env,"image_reread","inbox",data.inbox_id,data.customer||"",lines.length+" rows from photo reading");
-        return jsonCors({ text: combined, ocr_text: ocr, lines, check_photo:false });
+        await audit(env,"image_reread","inbox",data.inbox_id,data.customer||"",lines.length+" rows from photo reading by "+(visionModel||"?")+(missing_serials&&missing_serials.length?"; missing serial(s) "+missing_serials.join(","):""));
+        return jsonCors({ text: combined, ocr_text: ocr, lines, check_photo: !!(missing_serials && missing_serials.length), vision_model: visionModel || "", missing_serials: missing_serials || [] });
       }
       if (url.pathname === "/api/reply" && request.method === "POST") {
         const data = await request.json();
@@ -959,4 +1050,4 @@ export default {
   }
 };
 
-export { parseOrder, parseOrderAI, applyTissueGuard, applyCategoryGuard, isOcrArtefact, orderLinesBySource, splitOrderText, cleanOrderText, combineCaptionOcr, mergeExistingWithOcr, dedupeLines, isProseLine, runVisionChain, VISION_MODELS, runGeminiVision, GEMINI_VISION_MODEL_DEFAULT };
+export { parseOrder, parseOrderAI, applyTissueGuard, applyCategoryGuard, isOcrArtefact, isHeaderLine, orderLinesBySource, splitOrderText, cleanOrderText, combineCaptionOcr, mergeExistingWithOcr, dedupeLines, isProseLine, runVisionChain, VISION_MODELS, runGeminiVision, GEMINI_VISION_MODEL_DEFAULT, missingSerials, unionTranscriptions, reconcileWithSource, VISION_PROMPT };

@@ -136,11 +136,11 @@ function App() {
     setRereading(id); setReviewBanner('Reading photo again… this can take up to ~90 seconds (two-pass reading).'); setTab('review')
     if (!review || review.code !== code) { setReview({ code, text: existingText, inboxId: id, open: openOrder(code), photoIds: [id], imageFailed: true }); setLines([]) }
     try {
-      const r = await fetchWithTimeout(fetch, API + '/api/reread-image', { method: 'POST', headers: headers(), body: JSON.stringify({ inbox_id: id, customer: code, existing_text: existingText }) }, 100000)
+      const r = await fetchWithTimeout(fetch, API + '/api/reread-image', { method: 'POST', headers: headers(), body: JSON.stringify({ inbox_id: id, customer: code, existing_text: existingText }) }, 150000)
       const d = await r.json().catch(() => ({}))
       if (!r.ok) { setReviewBanner('Image reading failed — check photo. ' + (d.error || ('HTTP ' + r.status)) + ' Use View photo and type items manually, or try Re-read photo again.'); if (Array.isArray(d.lines) && d.lines.length) setLines(d.lines); setReview(prev => ({ ...(prev || { code }), code, inboxId: id, photoIds: [...new Set([...(prev?.photoIds || []), id])], imageFailed: true })); return }
       setLines(d.lines || []); setReview(prev => ({ ...(prev || {}), code, text: d.text || '', inboxId: id, open: openOrder(code), photoIds: [...new Set([...(prev?.photoIds || []), id])], imageFailed: false }))
-      setReviewBanner('Photo read again — ' + (d.lines || []).length + ' rows below, in photo order. Check quantities/variants before saving.')
+      setReviewBanner('Photo read again — ' + (d.lines || []).length + ' rows below, in photo order' + (d.vision_model ? ' (read by ' + d.vision_model + ')' : '') + ((d.missing_serials || []).length ? '. WARNING: serial row(s) ' + d.missing_serials.join(', ') + ' still missing — check the photo and add them manually.' : '. Check quantities/variants before saving.'))
       loadAll()
     } catch (e) { setReviewBanner('Image reading failed — check photo. ' + (e.message || e) + ' Use View photo and type items manually, or try Re-read photo again.') }
     finally { setRereading(null) }

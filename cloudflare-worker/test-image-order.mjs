@@ -223,9 +223,59 @@ console.log(pass + ' checks passed (with 54-row re-read guard)')
     ok(!called && /Cloudflare fallback/.test(nk.text), 'no gemini key -> Cloudflare only')
     // health shape via worker fetch
     const h = await (await worker.fetch(new Request('https://w/health'), { DB: db, AI: cfAI })).json()
-    ok(h.gemini_configured === false && h.version === '2027-01-01-gemini-vision', 'health gemini_configured false until key added')
+    ok(h.gemini_configured === false && h.version === '2027-01-01-gemini-vision-enumerated', 'health gemini_configured false until key added')
     const h2 = await (await worker.fetch(new Request('https://w/health'), { DB: db, AI: cfAI, GEMINI_API_KEY: 'x' })).json()
     ok(h2.gemini_configured === true && /gemini-vision/.test(h2.ai_provider), 'health gemini configured with key')
   } finally { globalThis.fetch = realF }
   console.log(pass + ' checks passed (with gemini vision)')
+}
+
+// 2027-01-01 Gemini re-read regression: header row matched Chalk, pickle/
+// ketchup/Harpic missing, elaichi read FLACHI, paper glass quantity split.
+import { isHeaderLine, missingSerials, unionTranscriptions, reconcileWithSource } from './src/index.js'
+{
+  ok(isHeaderLine('S.No Particulars Qty Unit') && isHeaderLine('Sl No Item Name Quantity') && isHeaderLine('Item Quantity Unit'), 'table headers detected')
+  ok(!isHeaderLine('Sugar 5 kg') && !isHeaderLine('Paper glass 2 pkt'), 'real items not headers')
+  const sample = ['S.No Particulars Qty',
+    '1. Sugar 5 kg','2. Taj Mahal tea 2 pkt','3. Coffee 1 pkt','4. FLACHI 1 pkt',
+    '5. Pickle 2 pkt','6. Ketchup 2 nos','7. Paper glass','2 pkt',
+    '8. Harpic 2 nos','9. Vim gel 1 litre','10. Tissue roll 5 nos'].join('\n')
+  const rows = parseOrder(sample)
+  ok(rows.length === 10, 'header dropped, 10 rows, got ' + rows.length + ' ' + JSON.stringify(rows.map(r => r.customer_text)))
+  ok(!rows.some(r => /chalk|particulars|s\.no/i.test(r.customer_text + r.item)), 'no header/Chalk row')
+  const find = t => rows.find(r => r.customer_text.toLowerCase().includes(t))
+  ok(find('flachi').item === 'ELAICHI' && find('flachi').status === 'Needs confirmation', 'FLACHI -> ELAICHI Needs confirmation')
+  ok(find('pickle').item === 'PICKLE' && find('ketchup').item === 'KISSAN KETCHUP', 'pickle/ketchup rows present')
+  ok(/harpic/i.test(find('harpic').item), 'Harpic row present')
+  ok(find('paper glass').qty === 2 && find('paper glass').unit === 'pkt', 'split paper-glass quantity merged')
+  ok(find('coffee') && find('coffee').qty === 1, 'coffee row present')
+  // Serial gap detection + union never shrinks + recovery merge
+  ok(JSON.stringify(missingSerials('1. Sugar 5 kg\n2. Tea 2 pkt\n4. Pickle 1 pkt\n7. Harpic 2 nos')) === '[3,5,6]', 'missing serials detected')
+  ok(missingSerials(sample).length === 0, 'complete sequence no gaps')
+  const union = unionTranscriptions('1. Sugar 5 kg\n2. Tea 2 pkt\n4. Pickle 1 pkt', '1. Sugar 5 kg\n2. Tea 2 pkt')
+  ok(/Pickle/.test(union), 'verify pass cannot shrink transcription')
+  const recovered = unionTranscriptions(union, '3. Ketchup 2 nos')
+  ok(recovered.split('\n').length === 4 && missingSerials(recovered).length === 0, 'recovery rows merged by serial in order')
+  // AI parse dropping rows -> reconciliation restores them
+  const aiDropped = rows.filter(r => !/pickle|ketchup|harpic/i.test(r.customer_text))
+  const reconciled = reconcileWithSource(aiDropped, sample)
+  ok(reconciled.length === 10 && reconciled.some(r => /pickle/i.test(r.customer_text)) && reconciled.some(r => /harpic/i.test(r.customer_text)), 'dropped AI rows restored, got ' + reconciled.length)
+  // Gemini chain with gaps triggers recovery pass (3rd call) and logs model
+  const realF = globalThis.fetch
+  let call = 0
+  globalThis.fetch = async (url, opts) => {
+    call++
+    const prompt = JSON.parse(opts.body).contents[0].parts[0].text
+    const text = /missed in transcription/.test(prompt) ? '3. Pickle 2 pkt'
+      : /verifying/.test(prompt) ? '1. Sugar 5 kg\n2. Tea 2 pkt\n4. Harpic 2 nos'
+      : '1. Sugar 5 kg\n2. Tea 2 pkt\n4. Harpic 2 nos'
+    return Response.json({ candidates: [{ content: { parts: [{ text }] } }] })
+  }
+  try {
+    const db = { prepare: () => ({ bind: () => ({ run: async () => ({}) }) }) }
+    const g = await runVisionChain({ GEMINI_API_KEY: 'test', DB: db, AI: { run: async () => ({ response: 'cf' }) } }, 'data:image/jpeg;base64,AAAA', 'Transcribe')
+    ok(call === 3 && /recover:3/.test(g.model), 'missing serial triggers Gemini recovery pass, calls=' + call + ' model=' + g.model)
+    ok(/3\. Pickle 2 pkt/.test(g.text) && g.missing_serials.length === 0, 'recovered pickle line in transcription')
+  } finally { globalThis.fetch = realF }
+  console.log(pass + ' checks passed (with enumerated Gemini regression)')
 }
