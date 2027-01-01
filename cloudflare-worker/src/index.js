@@ -16,6 +16,18 @@ const ALIASES = [
   [/a3\s*copier|a3\s*paper/i, "Copier Paper A3", "Confirm brand, GSM, packets per box"],
   [/parle\s*g/i, "Parle-G Biscuits", "Confirm pack size"],
   [/bourbon/i, "Bourbon Biscuits", "Confirm pack size"],
+  [/taj\s*mahal.*tea|tea.*taj\s*mahal/i, "TEADIPS BAG TAJMAHAL 100PKT", "Confirm tea bag pack count"],
+  [/elaichi|cardamom/i, "ELAICHI", "Confirm packet weight"],
+  [/paper\s*plates?/i, "Paper Plate", "Confirm size/pack"],
+  [/paper\s*glass/i, "Paper Cup - water", "Confirm paper glass capacity (ml) and pack"],
+  [/garbage\s*covers?/i, "Garbage Cover Medium", "Confirm garbage cover size"],
+  [/phenyl|phenoyl/i, "Phenoyl 1 Ltr", "Confirm phenyl size/type"],
+  [/check\s*cloth/i, "Check Cloth", ""],
+  [/floor\s*cleaner/i, "Floor Cleaner", "Confirm brand and size"],
+  [/glass\s*cleaner/i, "Glass Cleaner 5 Ltr", "Confirm size"],
+  [/toilet\s*cleaner/i, "Harpic Power", "Confirm brand and size"],
+  [/hand\s*wash|handwash/i, "HAND WASH REFIL", "Confirm brand and size"],
+  [/room\s*spray|aer\s*refill/i, "Room Freshner", "Confirm brand/fragrance and refill type"],
   [/sugar/i, "Sugar", "Confirm packet weight"],
   [/wooden\s*spoon/i, "Wooden Spoon", "Confirm pack count"],
   [/voucher\s*file/i, "Voucher File", "Confirm exact file; photo orders need human check"],
@@ -32,8 +44,29 @@ const ALIASES = [
 const UNIT_RE = /(\d+(?:\.\d+)?)\s*(?:x\s*)?(case|cases|box|boxes|pkt|pkts|packet|packets|nos|no|pieces|piece|pcs|bundle|bundles|bottle|bottles|can|roll|rolls|ream|reams|kg)\b/i;
 
 
+function cleanOrderText(text) {
+  return String(text || "")
+    .replace(/^\s*\[image order\]\s*/i, "")
+    .replace(/\[(?:image|document|audio|voice|video|message)(?: with caption)?\s*(?:received)?\s*[-—]\s*(?:human check|image reading failed, check photo)(?:\s*-\s*media id stored)?\]\s*/gi, "")
+    .replace(/\[image with caption[^\]]*\]\s*/gi, "")
+    .trim();
+}
+function normLine(x){return String(x||"").toLowerCase().replace(/[^a-z0-9 ]/g," ").replace(/\s+/g," ").trim()}
+function combineCaptionOcr(caption, ocr) {
+  const lines=[]; const seen=new Set();
+  for(const part of [ocr, caption]) for(const raw of String(part||"").split(/\n+/)) {
+    const line=cleanOrderText(raw).trim(); if(!line) continue;
+    const key=normLine(line); if(seen.has(key)) continue; seen.add(key); lines.push(line);
+  }
+  return lines.join("\n");
+}
+function mergeExistingWithOcr(existing, ocrText) {
+  const extra=cleanOrderText(existing).split(/\n+/).map(x=>x.trim()).filter(Boolean)
+    .filter(line=>!normLine(ocrText).includes(normLine(line)));
+  return combineCaptionOcr(extra.join("\n"), ocrText);
+}
 function splitOrderText(text) {
-  let t = String(text || "");
+  let t = cleanOrderText(text);
   const nums = {one:1,two:2,three:3,four:4,five:5,six:6,seven:7,eight:8,nine:9,ten:10,eleven:11,twelve:12,fifteen:15,twenty:20,thirty:30,forty:40,fifty:50,hundred:100};
   t = t.replace(/\b(one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|fifteen|twenty|thirty|forty|fifty|hundred)\b/gi, m => nums[m.toLowerCase()]);
   t = t.replace(/\b(please|kindly|send|add|also|need|want|order|namaste|hello|hi)\b/gi, " ");
@@ -73,7 +106,7 @@ function extractSpecs(raw) {
   return [...new Set(specs)].join(" · ");
 }
 
-function parseOrder(text) {
+function parseOrder(text) { text = cleanOrderText(text); if(!text) return [];
   const lines = [];
   for (const raw0 of splitOrderText(text)) {
     const raw = raw0.trim().replace(/^[-•\s]+/, "");
@@ -139,20 +172,30 @@ function orderLinesBySource(lines, text) {
 }
 
 async function parseOrderAI(env, text) {
+  text = cleanOrderText(text); if(!text) return [];
+  const rawLines = text.split(/\n+/).map(x=>x.trim()).filter(Boolean);
+  if (rawLines.length > 10) {
+    const out=[];
+    for(let i=0;i<rawLines.length;i+=10) out.push(...await parseOrderAIChunk(env, rawLines.slice(i,i+10).join("\n")));
+    return orderLinesBySource(out, text);
+  }
+  return parseOrderAIChunk(env, text);
+}
+async function parseOrderAIChunk(env, text) {
   const fallback = parseOrder(text);
   if ((!env.AI && !env.GEMINI_API_KEY) || !text) return fallback;
   try {
-    let cand=""; try{ const words=[...new Set(text.toLowerCase().replace(/[^a-z0-9 ]/g," ").split(/\s+/).filter(x=>x.length>2))].slice(0,12); const rows=(await env.DB.prepare("SELECT name FROM catalogue_items").all()).results||[]; const scored=rows.map(r=>({n:r.name,s:words.filter(x=>r.name.toLowerCase().includes(x)).length})).filter(x=>x.s>0).sort((a,b)=>b.s-a.s).slice(0,40); cand=scored.map(x=>x.n).join(" | "); }catch(e){}
-    const prompt = `You read wholesale office-supplies orders sent on WhatsApp in India. Split the message into order lines. Ignore greetings, filler, and identity lines like company name/branch/person name. For each line return item (standard product name), subcategory (brand, size like A4/A3, GSM, pages, colour, type - joined with " \u00b7 ", empty if none), qty (number or null), unit (nos/pkt/box/case/bundle/bottle/kg/ream/roll/can or empty), question (what staff must confirm, empty if clear). "200 pages 10 nos" means subcategory 200 pages, qty 10 nos. "5 pieces" means qty 5 nos. Map item to the EXACT catalogue name from this candidate list when it matches (brand is part of item name, e.g. Chettiar tissue -> Chettiar Tissue Roll): ${cand}. Ignore stop words like hi, a new order, please send. Reply ONLY with a JSON array, no other text. Message: ${JSON.stringify(text)}`;
+    let cand=""; try{ const words=[...new Set(text.toLowerCase().replace(/[^a-z0-9 ]/g," ").split(/\s+/).filter(x=>x.length>2))].slice(0,40); const rows=(await env.DB.prepare("SELECT name FROM catalogue_items").all()).results||[]; const scored=rows.map(r=>({n:r.name,s:words.filter(x=>r.name.toLowerCase().includes(x)).length})).filter(x=>x.s>0).sort((a,b)=>b.s-a.s).slice(0,40); cand=scored.map(x=>x.n).join(" | "); }catch(e){}
+    const prompt = `You read wholesale office-supplies orders sent on WhatsApp in India. Split the message into order lines. Ignore greetings, filler, and identity lines like company name/branch/person name. For each line return customer_text (exact original line), item (standard product name), subcategory (brand, size like A4/A3, GSM, pages, colour, type - joined with " \u00b7 ", empty if none), qty (number or null), unit (nos/pkt/box/case/bundle/bottle/kg/ream/roll/can or empty), question (what staff must confirm, empty if clear). "200 pages 10 nos" means subcategory 200 pages, qty 10 nos. "5 pieces" means qty 5 nos. Map item to the EXACT catalogue name from this candidate list when it matches (brand is part of item name, e.g. Chettiar tissue -> Chettiar Tissue Roll): ${cand}. Ignore stop words like hi, a new order, please send. Reply ONLY with a JSON array, no other text. Message: ${JSON.stringify(text)}`;
     let raw = "";
     if (env.GEMINI_API_KEY) {
       const model = env.GEMINI_MODEL || "gemini-2.5-flash-lite";
-      const gr = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent`, { method:"POST", headers:{"Content-Type":"application/json","x-goog-api-key":env.GEMINI_API_KEY}, body: JSON.stringify({contents:[{parts:[{text:prompt}]}], generationConfig:{temperature:0, maxOutputTokens:800}}) });
+      const gr = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent`, { method:"POST", headers:{"Content-Type":"application/json","x-goog-api-key":env.GEMINI_API_KEY}, body: JSON.stringify({contents:[{parts:[{text:prompt}]}], generationConfig:{temperature:0, maxOutputTokens:1800}}) });
       const gj = await gr.json(); raw = gj?.candidates?.[0]?.content?.parts?.map(p=>p.text||"").join("") || "";
       if (!raw) throw new Error("gemini empty");
     } else {
       for (const model of ["@cf/meta/llama-3.3-70b-instruct-fp8-fast","@cf/meta/llama-3.1-8b-instruct"]) {
-        try { const out = await Promise.race([env.AI.run(model, { messages: [{ role: "user", content: prompt }], max_tokens: 800 }), new Promise((_,rej)=>setTimeout(()=>rej(new Error("ai timeout")),9000))]);
+        try { const out = await Promise.race([env.AI.run(model, { messages: [{ role: "user", content: prompt }], max_tokens: 1800 }), new Promise((_,rej)=>setTimeout(()=>rej(new Error("ai timeout")),9000))]);
           raw = typeof out === "string" ? out : (out.response || out.choices?.[0]?.message?.content || "");
           if (raw && raw.includes("[")) break; } catch(e) { raw=""; }
       }
@@ -160,9 +203,10 @@ async function parseOrderAI(env, text) {
     const match = raw.match(/\[[\s\S]*\]/); if (!match) return fallback;
     const rows = JSON.parse(match[0]);
     if (!Array.isArray(rows) || !rows.length) return fallback;
+    if (fallback.length >= 5 && rows.length < Math.ceil(fallback.length * 0.7)) return fallback;
     const segs = splitOrderText(text).filter(s=>!/^(a\s+)?new order$/i.test(s.trim()));
     return orderLinesBySource(applyTissueGuard(rows.map((r,idx) => {
-      const seg = segs[idx] || segs.find(s=>String(r.item||"").toLowerCase().split(/\s+/).some(w=>w.length>3&&s.toLowerCase().includes(w))) || String(r.item||"");
+      const seg = String(r.customer_text || "").trim() || segs[idx] || segs.find(s=>String(r.item||"").toLowerCase().split(/\s+/).some(w=>w.length>3&&s.toLowerCase().includes(w))) || String(r.item||"");
       let item = String(r.item || "Unmatched item"), sub = String(r.subcategory || ""), q = String(r.question || "");
       if (/chettiar\s*tissue/i.test(seg)) { item="Chettiar Tissue Roll"; sub=""; q=""; }
       if (/mo[bp]\s*refill/i.test(seg)) { item="Mop Refill"; q=""; }
@@ -204,34 +248,58 @@ async function fillRememberedBrands(env, code, lines){
 async function saveBrandPrefs(env, code, lines){
   for(const l of lines||[]){ if(l.item && l.item!=="Unmatched item" && l.subcategory) await env.DB.prepare("INSERT INTO customer_brand_prefs(customer_code,item,subcategory) VALUES(?,?,?) ON CONFLICT(customer_code,item) DO UPDATE SET subcategory=excluded.subcategory,confirmed_at=CURRENT_TIMESTAMP").bind(code,l.item,l.subcategory).run(); }
 }
-async function ocrImage(env, message) {
+async function parseWithCatalogue(env, customer, text) {
+  text = cleanOrderText(text); if(!text) return [];
+  const lines = await parseOrderAI(env, text);
+  let custom = { results: [] };
+  try { custom = await env.DB.prepare("SELECT name,aliases FROM catalogue_items").all(); } catch(e) {}
+  for (const l of lines) if (l.item === "Unmatched item") {
+    let hit = (custom.results || []).find(c => [c.name, ...(c.aliases || "").split(",")].some(a => a.trim().length > 2 && normLine(l.customer_text).includes(normLine(a))));
+    if (!hit) { const words = normLine(l.customer_text).split(/\s+/).filter(w => w.length > 2 && !["pkt","box","case","nos","please","send","add","check","human","image","received","media","stored"].includes(w)); let best = 0; for (const c of custom.results || []) { const score = words.filter(w => normLine(c.name).includes(w.replace(/s$/, ""))).length; if (score > best) { best = score; hit = c; } } if (!best) hit = null; }
+    if (hit) { l.item = hit.name; l.question = "Matched from catalogue - confirm exact variant"; l.status = "Needs confirmation"; }
+  }
+  for(const l of lines){ if(/chettiar\s*tissue/i.test(l.customer_text)){l.item="Chettiar Tissue Roll";l.subcategory="";l.question="";l.status="Ready to review";} if(/mo[bp]\s*refill/i.test(l.customer_text)){l.item="Mop Refill";l.question="";l.status="Ready to review";} }
+  applyTissueGuard(lines, (custom.results || []).map(c => c.name));
+  const ordered = orderLinesBySource(lines, text).filter(l=>!/^(a\s+)?new$/i.test(String(l.customer_text).trim()) && cleanOrderText(l.customer_text));
+  try { await fillRememberedBrands(env, customer || "", ordered); } catch(e) {}
+  addPackInfo(ordered);
+  for (const l of ordered) {
+    try { const row = await env.DB.prepare("SELECT default_rate FROM customer_rates WHERE customer_code=? AND item=? AND unit=?").bind(customer || "", l.item, l.unit).first(); l.previous_rate = row ? row.default_rate : null; } catch(e) { l.previous_rate = null; }
+    l.rate = l.previous_rate;
+  }
+  return ordered;
+}
+async function ocrImageDetailed(env, message) {
   const media = message.image || message.document || {};
-  if (!media.id) { await sysEvent(env,"warn","ocr_failed","Image message had no media id; staff must check photo"); return ""; }
-  if (!env.AI) { await sysEvent(env,"warn","ocr_failed","AI vision not configured; staff must check photo"); return ""; }
-  if (!env.WHATSAPP_TOKEN) { await sysEvent(env,"warn","ocr_failed","WhatsApp token missing for media download; staff must check photo"); return ""; }
+  const fail = async msg => { await sysEvent(env,"warn","ocr_failed",msg+"; staff must check photo"); return { text:"", error:msg }; };
+  if (!media.id) return fail("Image message had no media id");
+  if (!env.AI) return fail("AI vision not configured");
+  if (!env.WHATSAPP_TOKEN) return fail("WhatsApp token missing for media download");
   try {
     const metaRes = await fetch(`https://graph.facebook.com/v21.0/${media.id}`, {headers:{Authorization:`Bearer ${env.WHATSAPP_TOKEN}`}, signal: AbortSignal.timeout(10000)});
     const meta = await metaRes.json().catch(()=>({}));
-    if (!metaRes.ok || !meta.url) { await sysEvent(env,"warn","ocr_failed","Meta media lookup failed ("+metaRes.status+"); staff must check photo"); return ""; }
-    const fileRes = await fetch(meta.url, {headers:{Authorization:`Bearer ${env.WHATSAPP_TOKEN}`}, signal: AbortSignal.timeout(15000)});
-    if (!fileRes.ok) { await sysEvent(env,"warn","ocr_failed","Media download failed ("+fileRes.status+"); staff must check photo"); return ""; }
+    if (!metaRes.ok || !meta.url) return fail("Meta media lookup failed ("+metaRes.status+")");
+    const fileRes = await fetch(meta.url, {headers:{Authorization:`Bearer ${env.WHATSAPP_TOKEN}`}, signal: AbortSignal.timeout(20000)});
+    if (!fileRes.ok) return fail("Media download failed ("+fileRes.status+")");
     const buf = await fileRes.arrayBuffer();
     const bytes = [...new Uint8Array(buf)];
-    const out = await Promise.race([
-      env.AI.run("@cf/meta/llama-3.2-11b-vision-instruct", { image: bytes, prompt: "Read this order image exactly. List every item line with quantity and unit as written, one per line, in the order written. Ignore logos and greetings. If handwritten, transcribe carefully.", max_tokens: 800 }),
-      new Promise((_,rej)=>setTimeout(()=>rej(new Error("vision timeout")),25000))
-    ]);
-    const text = (typeof out === "string" ? out : (out.response || "")).trim();
-    if (!text) await sysEvent(env,"warn","ocr_failed","Vision model returned no text; staff must check photo");
-    return text;
-  } catch(e) { await sysEvent(env,"warn","ocr_failed","Image reading failed: "+String(e&&e.message||e).slice(0,150)+"; staff must check photo"); return ""; }
+    const prompt = "Transcribe this wholesale order photo EXACTLY, line by line, top to bottom. Do NOT summarise, merge, skip or invent items. Output EVERY handwritten/printed order line on its own line, preserving the original order, item wording, brand/size, quantity and unit exactly as written. Include long lists in full (20+ lines if present). If a quantity/unit is crossed out and corrected, write the corrected value and add [corrected]. If a word or quantity is unclear, write your best reading followed by [unclear]. Ignore logos, greetings, company/branch/person identity lines and page numbers. Output only the transcribed order lines, no headings or explanation.";
+    let timer; const out = await Promise.race([
+      env.AI.run("@cf/meta/llama-3.2-11b-vision-instruct", { image: bytes, prompt, max_tokens: 2500 }),
+      new Promise((_,rej)=>{ timer=setTimeout(()=>rej(new Error("vision timeout")),45000) })
+    ]).finally(()=>clearTimeout(timer));
+    const text = cleanOrderText(typeof out === "string" ? out : (out.response || ""));
+    if (!text) return fail("Vision model returned no text");
+    return { text, error:"" };
+  } catch(e) { return fail("Image reading failed: "+String(e&&e.message||e).slice(0,150)); }
 }
+async function ocrImage(env, message) { return (await ocrImageDetailed(env, message)).text; }
 async function autoReply(env, message, body, inboxId) {
   if (message.type === "image" || message.type === "document") {
     const caption = (message.image || message.document || {}).caption || "";
-    const ocr = await ocrImage(env, message);
+    const ocr = (await ocrImageDetailed(env, message)).text;
     if (ocr) {
-      body = caption && !ocr.toLowerCase().includes(caption.toLowerCase().slice(0, 30)) ? caption + "\n" + ocr : ocr;
+      body = combineCaptionOcr(caption, ocr);
       // Store the reading in the inbox so Order Review converts the image order,
       // not only the automated reply. One write, on the webhook path.
       if (inboxId) { try { await env.DB.prepare("UPDATE inbox SET body=? WHERE id=?").bind("[image order] " + body, inboxId).run(); } catch(e) {} }
@@ -438,7 +506,7 @@ function markSeen(){let max=Math.max(0,...inboxRows.map(x=>x.id));lastSeenId=max
 async function addUnmatched(el){let name=prompt('Add to catalogue as item name:',el.dataset.text);if(!name)return;let cat=prompt('Category:','Office Stationery')||'';let unit=prompt('Unit (nos/pkt/box/case/kg):','nos')||'nos';let r=await fetch('/api/items',{method:'POST',headers:headers(),body:JSON.stringify({name,category:cat,subcategory:'',unit,aliases:el.dataset.text})});alert(r.ok?'Added to catalogue: '+name:'Could not add')}
 function renderQueue(){let by={};inboxRows.filter(x=>x.kind!=='status').forEach(x=>{let c=x.customer_code||'Unknown';(by[c]=by[c]||[]).push(x)});
 queue.innerHTML=Object.entries(by).map(([code,rows])=>{let latest=rows[0];let open=openOrders[code];
-return '<div class="card order '+(latest.id>lastSeenId?'new':'')+'"><b>'+(customerLabels[code]||code)+'</b> <span class=meta>'+code+'</span> <button class="act ghost" data-code="'+code+'" onclick="editLabel(this)">Set company name</button> <span class=meta>number ending '+(latest.sender_last4||'')+' · '+ist(latest.created_at)+'</span>'+(latest.id>lastSeenId?' <span class=badge>NEW</span>':'')+(open?' <span class=pill>Open order #'+open.id+' · '+open.workflow_status+'</span>':'')+'<p>'+rows.slice(0,4).map(x=>x.body.replace(/</g,'&lt;')).join('<br>')+'</p><button class=act data-code="'+code+'" onclick="openCustomer(this)">Open order</button>'+rows.filter(x=>x.kind==='image'||x.kind==='document').map(x=>'<button class="act ghost" data-id="'+x.id+'" onclick="viewMedia(this)">View photo</button>').join('')+rows.filter(x=>x.kind==='audio'||x.kind==='voice').map(x=>'<button class="act ghost" data-id="'+x.id+'" onclick="transcribe(this)">Transcribe voice</button>').join('')+'</div>'}).join('')||'No customer messages yet'}
+return '<div class="card order '+(latest.id>lastSeenId?'new':'')+'"><b>'+(customerLabels[code]||code)+'</b> <span class=meta>'+code+'</span> <button class="act ghost" data-code="'+code+'" onclick="editLabel(this)">Set company name</button> <span class=meta>number ending '+(latest.sender_last4||'')+' · '+ist(latest.created_at)+'</span>'+(latest.id>lastSeenId?' <span class=badge>NEW</span>':'')+(open?' <span class=pill>Open order #'+open.id+' · '+open.workflow_status+'</span>':'')+'<p>'+rows.slice(0,4).map(x=>x.body.replace(/</g,'&lt;')).join('<br>')+'</p><button class=act data-code="'+code+'" onclick="openCustomer(this)">Open order</button>'+rows.filter(x=>x.kind==='image'||x.kind==='document').map(x=>'<button class="act ghost" data-id="'+x.id+'" onclick="viewMedia(this)">View photo</button><button class="act ghost" data-id="'+x.id+'" data-code="'+code+'" onclick="rereadPhoto(this)">Re-read photo</button>').join('')+rows.filter(x=>x.kind==='audio'||x.kind==='voice').map(x=>'<button class="act ghost" data-id="'+x.id+'" onclick="transcribe(this)">Transcribe voice</button>').join('')+'</div>'}).join('')||'No customer messages yet'}
 async function editLabel(el){let code=el.dataset.code;let name=prompt('Company name for '+code,'');if(name===null)return;let branch=prompt('Branch (optional)','')||'';await saveCompanyData(code,name,branch)}
 async function saveCompany(el){let code=el.dataset.code;let name=document.getElementById('co-'+code).value.trim();let branch=document.getElementById('br-'+code).value.trim();if(!name){alert('Enter company name');return}await saveCompanyData(code,name,branch)}
 async function saveCompanyData(code,name,branch){let r=await fetch('/api/customers',{method:'PATCH',headers:headers(),body:JSON.stringify({code,label:name,branch})});if(!r.ok){alert('Could not save');return}customerLabels[code]=name+(branch?' — '+branch:'');renderQueue();loadOrders();alert('Saved. This number is now remembered as '+customerLabels[code])}
@@ -457,6 +525,7 @@ async function saveOrder(){let r=await fetch('/api/orders',{method:'POST',header
 async function sendConfirmation(){if(!selectedInboxId){alert('Open the customer from New Orders first');return}if(!lines.length){alert('Read the order first');return}let nl=String.fromCharCode(10);let summary='Namaste, Sangam Marketing Services received your order:'+nl+lines.map(l=>'- '+l.item+' x '+(l.qty??'?')+' '+l.unit).join(nl)+nl+'Please confirm this is correct.';if(!confirm('Send this exact WhatsApp message?'+nl+nl+summary))return;let r=await fetch('/api/reply',{method:'POST',headers:headers(),body:JSON.stringify({inbox_id:selectedInboxId,text:summary})});alert(await r.text());setTimeout(loadInbox,3000)}
 async function sendTemplate(){if(!selectedInboxId){alert('Open the customer first');return}let items=lines.map(l=>l.item+' x '+(l.qty??'?')+' '+l.unit).join(', ');if(!confirm('Send approved order_confirmation template with: '+items))return;let r=await fetch('/api/reply-template',{method:'POST',headers:headers(),body:JSON.stringify({inbox_id:selectedInboxId,template:'order_confirmation',params:['Customer',items]})});alert(await r.text());setTimeout(loadInbox,3000)}
 async function viewMedia(el){let w=window.open('','_blank');try{let r=await fetch('/api/media/'+el.dataset.id,{headers:headers()});if(!r.ok){if(w)w.close();alert('Photo could not load: '+(await r.text()));return}let b=await r.blob();let u=URL.createObjectURL(b);if(w)w.location=u;else window.location=u}catch(e){if(w)w.close();alert('Photo could not load. Check internet and try again.')}}
+async function rereadPhoto(el){el.textContent='Reading photo...';try{let r=await fetch('/api/reread-image',{method:'POST',headers:headers(),body:JSON.stringify({inbox_id:el.dataset.id,customer:el.dataset.code,existing_text:raw.value||''})});let d=await r.json().catch(()=>({}));if(!r.ok){alert(d.error||'Image reading failed — check photo');el.textContent='Re-read photo';return}raw.value=d.text;lines=d.lines||[];customer.value=el.dataset.code;show('review');render()}catch(e){alert('Image reading failed — check photo');el.textContent='Re-read photo'}}
 async function transcribe(el){el.textContent='Transcribing...';let r=await fetch('/api/transcribe',{method:'POST',headers:headers(),body:JSON.stringify({inbox_id:el.dataset.id})});let d=await r.json().catch(()=>({}));if(!r.ok){alert(d.error||'failed');el.textContent='Transcribe voice';return}raw.value=d.text;show('review');parseOrder()}
 function esc(s){return String(s).replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;')}
 function tallyXml(){if(!lines.length){alert('Read the order first');return}let gst=parseFloat(document.getElementById('gstPct')?.value||18);let sub=lines.reduce((s,l)=>s+(parseFloat(l.qty)||0)*(parseFloat(l.rate)||0),0);let tax=sub*gst/100;let date=new Date().toISOString().slice(0,10).replace(/-/g,'');
@@ -487,7 +556,7 @@ export default {
   async fetch(request, env) {
     const url = new URL(request.url);
     if (request.method === "OPTIONS") return new Response(null,{headers:CORS});
-    if (url.pathname === "/health") return Response.json({ status: "ok", service: "Sangam Order Desk", version: "2027-01-01-image-order-fix", webhook_signature_configured: !!env.META_APP_SECRET, whatsapp_sending_configured: !!(env.WHATSAPP_TOKEN && env.WHATSAPP_PHONE_ID), ai_configured: !!(env.AI||env.GEMINI_API_KEY), ai_provider: env.GEMINI_API_KEY ? "gemini" : "cloudflare-llama", session_hours: SESSION_HOURS });
+    if (url.pathname === "/health") return Response.json({ status: "ok", service: "Sangam Order Desk", version: "2027-01-01-image-reread-fix", webhook_signature_configured: !!env.META_APP_SECRET, whatsapp_sending_configured: !!(env.WHATSAPP_TOKEN && env.WHATSAPP_PHONE_ID), ai_configured: !!(env.AI||env.GEMINI_API_KEY), ai_provider: env.GEMINI_API_KEY ? "gemini" : "cloudflare-llama", session_hours: SESSION_HOURS });
     if (url.pathname === "/" || url.pathname === "/website") return new Response("<!doctype html>\n<html lang=\"en\"><head><meta charset=\"utf-8\"><meta name=\"viewport\" content=\"width=device-width,initial-scale=1\">\n<title>Sangam Marketing Services | Office Supplies Wholesale Bengaluru</title>\n<meta name=\"description\" content=\"Sangam Marketing Services supplies office stationery, computer consumables, housekeeping, packing and pantry materials to businesses in Bengaluru.\">\n<style>body{font-family:Arial,sans-serif;margin:0;color:#17365d;line-height:1.6}header,main,footer{max-width:900px;margin:auto;padding:32px 20px}h1{font-size:42px;margin:8px 0}.tag{color:#3f69af;font-weight:bold}.grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(220px,1fr));gap:16px}.card{border:1px solid #d9eaf7;border-radius:14px;padding:18px}footer{background:#f4f8fc;max-width:none}footer div{max-width:900px;margin:auto}.todo{background:#fff2cc;padding:12px;border-radius:10px}</style></head>\n<body><header><p class=\"tag\">The Stationery World</p><h1>Sangam Marketing Services</h1><p>Wholesale supplier of office stationery, computer consumables, housekeeping, packing and pantry materials for businesses in Bengaluru.</p><p><strong>Original \u00b7 Honest \u00b7 Prompt Service</strong></p></header>\n<main><h2>What we supply</h2><div class=\"grid\">\n<section class=\"card\"><h3>Office Stationery</h3><p>Copier paper, pens, markers, files, folders, tapes, registers and desk essentials.</p></section>\n<section class=\"card\"><h3>Computer Consumables</h3><p>Toner, cartridges, storage media and computer accessories.</p></section>\n<section class=\"card\"><h3>Housekeeping</h3><p>Tissues, cleaning chemicals, cloths, mops, bins and hygiene supplies.</p></section>\n<section class=\"card\"><h3>Pantry</h3><p>Tea, coffee, packaged drinking water, biscuits, cups and pantry essentials.</p></section>\n<section class=\"card\"><h3>Packing Materials</h3><p>Wrap, covers, strapping and packing tools.</p></section>\n<section class=\"card\"><h3>Own Brands</h3><p>Quality products supplied through Sangam at optimised cost.</p></section></div>\n<h2>Contact</h2><p>Phone: <a href=\"tel:+919341236418\">+91 93412 36418</a></p><p class=\"todo\">Public business address and email to be copied from Meta before publishing, as approved by Deepika. WhatsApp ordering number is different and will be added after WhatsApp setup.</p></main>\n<footer><div><strong>Sangam Marketing Services</strong><br>Bengaluru, Karnataka, India</div></footer></body></html>\n", { headers: { "content-type": "text/html; charset=utf-8" } });
     if (url.pathname === "/privacy") return new Response(`<!doctype html><title>Sangam Order Desk Privacy Policy</title><main style="font-family:Arial;max-width:760px;margin:40px auto;line-height:1.6"><h1>Sangam Order Desk Privacy Policy</h1><p>Effective 27 December 2026.</p><p>Sangam Marketing Services uses Sangam Order Desk to receive and process WhatsApp order messages sent to Sangam, including message content, sender phone number/profile details provided by WhatsApp, order details and billing/rate history needed to fulfil orders and payment follow-up.</p><p>Data is used only to process orders, clarify items, prepare bills, provide service and meet legal/accounting duties. Data is not sold. Access is limited to authorised Sangam personnel and service providers needed to operate messaging/hosting.</p><p>Data is retained while needed for orders, accounts and legal records, then deleted or anonymised where practical. Customers may contact Sangam Marketing Services on +91 93412 36418 to request access, correction or deletion subject to legal/accounting retention.</p></main>`, { headers: { "content-type": "text/html; charset=utf-8" } });
     if (url.pathname === "/" || url.pathname === "/dashboard") return new Response(DASHBOARD, { headers: { "content-type": "text/html; charset=utf-8" } });
@@ -506,7 +575,7 @@ export default {
         const one = async q => { try { return await env.DB.prepare(q).first(); } catch(e) { return null; } };
         const many = async q => { try { return (await env.DB.prepare(q).all()).results || []; } catch(e) { return []; } };
         return jsonCors({
-          status: "ok", version: "2027-01-01-image-order-fix",
+          status: "ok", version: "2027-01-01-image-reread-fix",
           config: { webhook_signature_configured: !!env.META_APP_SECRET, whatsapp_sending_configured: !!(env.WHATSAPP_TOKEN && env.WHATSAPP_PHONE_ID), ai_configured: !!(env.AI||env.GEMINI_API_KEY), ai_provider: env.GEMINI_API_KEY ? "gemini" : "cloudflare-llama", session_hours: SESSION_HOURS },
           counts: {
             inbox_messages: (await one("SELECT COUNT(*) AS n FROM inbox"))?.n ?? null,
@@ -537,24 +606,28 @@ export default {
       }
       if (url.pathname === "/api/parse" && request.method === "POST") {
         const data = await request.json();
-        const lines = await parseOrderAI(env, data.text || "");
-        const custom = await env.DB.prepare("SELECT name,aliases FROM catalogue_items").all();
-        for (const l of lines) if (l.item === "Unmatched item") {
-          let hit = (custom.results || []).find(c => [c.name, ...(c.aliases || "").split(",")].some(a => a.trim() && l.customer_text.toLowerCase().includes(a.trim().toLowerCase())));
-          if (!hit) { const words = l.customer_text.toLowerCase().replace(/[^a-z ]/g, " ").split(/\s+/).filter(w => w.length > 2 && !["pkt","box","case","nos","please","send","add"].includes(w)); let best = 0; for (const c of custom.results || []) { const score = words.filter(w => c.name.toLowerCase().includes(w.replace(/s$/, ""))).length; if (score > best) { best = score; hit = c; } } if (!best) hit = null; }
-          if (hit) { l.item = hit.name; l.question = "Matched from catalogue - confirm exact variant"; }
+        return jsonCors(await parseWithCatalogue(env, data.customer || "", data.text || ""));
+      }
+      if (url.pathname === "/api/reread-image" && request.method === "POST") {
+        const data = await request.json();
+        const row = await env.DB.prepare("SELECT raw_json,kind,body FROM inbox WHERE id=?").bind(data.inbox_id).first();
+        if (!row) return jsonCors({error:"message not found", check_photo:true},{status:404});
+        let msg={}; try{msg=JSON.parse(row.raw_json||"{}")}catch(e){}
+        const media = msg.image || msg.document || {};
+        if (!media.id) return jsonCors({error:"No photo media stored for this message — check the original WhatsApp chat", check_photo:true},{status:404});
+        const caption = media.caption || "";
+        const { text: ocr, error } = await ocrImageDetailed(env, msg);
+        if (!ocr) {
+          const stored = caption ? "[image with caption — image reading failed, check photo] " + caption : "[image received — image reading failed, check photo]";
+          try{ await env.DB.prepare("UPDATE inbox SET body=? WHERE id=?").bind(stored, data.inbox_id).run(); }catch(e){}
+          await audit(env,"image_reread_failed","inbox",data.inbox_id,data.customer||"",error);
+          return jsonCors({error:"Image reading failed — check photo. "+error, check_photo:true, text:caption, lines: caption ? await parseWithCatalogue(env,data.customer||"",caption) : []},{status:502});
         }
-        for(const l of lines){ if(/chettiar\s*tissue/i.test(l.customer_text)){l.item="Chettiar Tissue Roll";l.subcategory="";l.question="";l.status="Ready to review";} if(/mo[bp]\s*refill/i.test(l.customer_text)){l.item="Mop Refill";l.question="";l.status="Ready to review";} }
-        applyTissueGuard(lines, (custom.results || []).map(c => c.name));
-        const ordered = orderLinesBySource(lines, data.text || ""); lines.length = 0; lines.push(...ordered);
-        const cleanLines = lines.filter(l=>!/^(a\s+)?new$/i.test(String(l.customer_text).trim()));
-        lines.length=0; lines.push(...cleanLines);
-        await fillRememberedBrands(env, data.customer || "", lines); addPackInfo(lines);
-        for (const l of lines) {
-          const row = await env.DB.prepare("SELECT default_rate FROM customer_rates WHERE customer_code=? AND item=? AND unit=?").bind(data.customer || "", l.item, l.unit).first();
-          l.previous_rate = row ? row.default_rate : null; l.rate = l.previous_rate;
-        }
-        return jsonCors(lines);
+        const combined = mergeExistingWithOcr(data.existing_text || "", combineCaptionOcr(caption, ocr));
+        try{ await env.DB.prepare("UPDATE inbox SET body=? WHERE id=?").bind("[image order] " + combined, data.inbox_id).run(); }catch(e){}
+        const lines = await parseWithCatalogue(env, data.customer || "", combined);
+        await audit(env,"image_reread","inbox",data.inbox_id,data.customer||"",lines.length+" rows from photo reading");
+        return jsonCors({ text: combined, ocr_text: ocr, lines, check_photo:false });
       }
       if (url.pathname === "/api/reply" && request.method === "POST") {
         const data = await request.json();
@@ -707,4 +780,4 @@ export default {
   }
 };
 
-export { parseOrder, applyTissueGuard, orderLinesBySource, splitOrderText };
+export { parseOrder, parseOrderAI, applyTissueGuard, orderLinesBySource, splitOrderText, cleanOrderText, combineCaptionOcr, mergeExistingWithOcr };

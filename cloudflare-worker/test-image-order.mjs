@@ -1,6 +1,6 @@
 // Image-order regression tests: tissue near-neighbours, original line order,
 // media endpoint CORS/error behaviour. Run: node cloudflare-worker/test-image-order.mjs
-import worker, { parseOrder, applyTissueGuard, orderLinesBySource } from './src/index.js'
+import worker, { parseOrder, parseOrderAI, applyTissueGuard, orderLinesBySource, cleanOrderText, combineCaptionOcr } from './src/index.js'
 
 let pass = 0
 const ok = (cond, name) => { if (!cond) { console.error('FAIL', name); process.exitCode = 1 } else { pass++; console.log('ok', name) } }
@@ -48,6 +48,67 @@ try {
   globalThis.fetch = async () => Response.json({ error: { message: 'expired' } }, { status: 400 })
   const gone = await worker.fetch(new Request('https://w/api/media/1', { headers: { 'x-dashboard-key': 'test-key' } }), env)
   ok(gone.status === 502 && (await gone.json()).error.includes('media lookup'), 'expired media -> visible error')
+} finally { globalThis.fetch = realFetch }
+
+
+// Placeholder never parsed (was creating a bogus Check Cloth row).
+ok(parseOrder('[image received - human check - media id stored]').length === 0, 'placeholder alone -> no rows')
+ok(parseOrder('[image received — image reading failed, check photo]').length === 0, 'failed placeholder -> no rows')
+ok(cleanOrderText('[image order] Sugar 5 kg') === 'Sugar 5 kg', 'image order prefix stripped')
+ok(combineCaptionOcr('Sugar 5 kg', 'Sugar 5 kg\nElaichi 2 pkt') === 'Sugar 5 kg\nElaichi 2 pkt', 'caption+OCR deduped, OCR order first')
+
+// Long handwritten list: chunked AI parse keeps all 22 rows in order.
+const longLines = Array.from({length:22}, (_,i)=>`Item${i+1} sugar ${i+1} kg`)
+const aiEnv = { DB:{ prepare:()=>({ all: async()=>({results:[]}) }) },
+  AI:{ run: async (model, opts) => {
+    const msg = opts.messages[0].content
+    const rows = [...msg.matchAll(/Item(\d+) sugar (\d+) kg/g)].map(m=>({customer_text:`Item${m[1]} sugar ${m[2]} kg`, item:'Sugar', subcategory:'', qty:Number(m[2]), unit:'kg', question:'Confirm packet weight'}))
+    return { response: JSON.stringify(rows) }
+  }}}
+const longParsed = await parseOrderAI(aiEnv, longLines.join('\n'))
+ok(longParsed.length === 22, 'long list 22 rows, got '+longParsed.length)
+ok(longParsed[0].qty===1 && longParsed[21].qty===22, 'long list order preserved')
+
+// Re-read endpoint: mock DB/AI/fetch. OCR long list stored + rows returned; failure -> 502 check_photo.
+function mockEnv({aiText, caption='Sugar 5 kg'}) {
+  const updates=[]
+  const env={ DASHBOARD_KEY:'test-key', WHATSAPP_TOKEN:'tok', _updates:updates,
+    AI:{ run: async (model, opts) => {
+      if (String(model).includes('vision')) { if (aiText===null) throw new Error('vision down'); return { response: aiText } }
+      const msg=opts.messages[0].content
+      const src=msg.slice(msg.lastIndexOf('Message: ')+9)
+      let rows=[]; try{ rows=JSON.parse(src).split('\n').filter(Boolean).map(line=>({customer_text:line,item:line.replace(/\d+.*$/,'').trim()||'Sugar',subcategory:'',qty:Number((line.match(/(\d+)/)||[])[1]||1),unit:'nos',question:''})) }catch(e){}
+      return { response: JSON.stringify(rows) }
+    }},
+    DB:{ batch: async()=>[],
+      prepare:(sql)=>({ bind:(...args)=>({
+        first: async()=> sql.includes('FROM inbox') ? { raw_json: JSON.stringify({image:{id:'m1',caption}}), kind:'image', body:'[image received - human check - media id stored]' } : null,
+        all: async()=>({results:[{name:'Sugar',aliases:'sugar'},{name:'Check Cloth',aliases:'check cloth'}]}),
+        run: async()=>{ if(sql.startsWith('UPDATE inbox')) updates.push(args[0]); return {meta:{changes:1}} }
+      }), all: async()=>({results:[]}), run: async()=>({meta:{changes:1}}) })
+    } }
+  return env
+}
+globalThis.fetch = async url => String(url).includes('graph.facebook.com')
+  ? Response.json({ url:'https://media.example/x.jpg', mime_type:'image/jpeg' })
+  : new Response(new Uint8Array([0xff,0xd8,0xff]), {headers:{'content-type':'image/jpeg'}})
+try {
+  const ocr22 = ['Sugar 5 kg', ...Array.from({length:21},(_,i)=>`Housekeeping item ${i+2} ${i+2} nos`)].join('\n')
+  const env2 = mockEnv({aiText: ocr22})
+  const rr = await worker.fetch(new Request('https://w/api/reread-image',{method:'POST',headers:{'x-dashboard-key':'test-key','content-type':'application/json'},body:JSON.stringify({inbox_id:9,customer:'CUST-002',existing_text:'[image received - human check - media id stored]\nChettiar tissue 5 nos'})}), env2)
+  const rd = await rr.json()
+  ok(rr.status===200, 'reread 200, got '+rr.status+' '+JSON.stringify(rd).slice(0,200))
+  ok(rd.lines.length===23, 'reread rows = 22 OCR (caption deduped) + 1 existing, got '+rd.lines.length)
+  ok(rd.lines[0].customer_text==='Sugar 5 kg', 'reread first row is photo first line')
+  ok(!rd.lines.some(l=>/human check|media id/.test(l.customer_text)), 'no placeholder row in reread')
+  ok(env2._updates.some(u=>u.startsWith('[image order] Sugar 5 kg')), 'OCR reading stored in inbox')
+  const env3 = mockEnv({aiText:null, caption:''})
+  const fr = await worker.fetch(new Request('https://w/api/reread-image',{method:'POST',headers:{'x-dashboard-key':'test-key','content-type':'application/json'},body:JSON.stringify({inbox_id:9,customer:'CUST-002'})}), env3)
+  const fd = await fr.json()
+  ok(fr.status===502 && fd.check_photo===true && /check photo/i.test(fd.error), 'OCR failure -> 502 check-photo banner data')
+  ok(Array.isArray(fd.lines) && fd.lines.length===0, 'OCR failure -> no placeholder rows')
+  const noAuth2 = await worker.fetch(new Request('https://w/api/reread-image',{method:'POST',body:'{}'}), env3)
+  ok(noAuth2.status===401, 'reread no-auth 401')
 } finally { globalThis.fetch = realFetch }
 
 console.log(pass + ' checks passed')

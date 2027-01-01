@@ -21,7 +21,9 @@ function App() {
   const [toast, setToast] = useState('')
   const [loadError, setLoadError] = useState('')
   const [busy, setBusy] = useState('')
-  const [photo, setPhoto] = useState(null) // {url} | {error} | {loading:true}
+  const [photo, setPhoto] = useState(null)
+  const [rereading, setRereading] = useState(null)
+  const [reviewBanner, setReviewBanner] = useState('') // {url} | {error} | {loading:true}
   const [items, setItems] = useState([])
   const [search, setSearch] = useState('')
   const [dateFilter, setDateFilter] = useState('All')
@@ -124,11 +126,24 @@ function App() {
     const orderRows = rows.filter(x => ['text','image','document'].includes(x.kind))
     const fresh = orderRows.filter(x => x.id > (processedMax[code] || 0))
     const use = fresh.length ? fresh : orderRows.slice(0, 1)
-    const clean = b => String(b || '').replace(/^\[image order\]\s*/i, '').replace(/^\[image with caption[^\]]*\]\s*/i, '')
+    const clean = b => String(b || '').replace(/^\[image order\]\s*/i, '').replace(/\[(?:image|document|audio|voice|video|message)(?: with caption)?\s*(?:received)?\s*[-—]\s*(?:human check|image reading failed, check photo)(?:\s*-\s*media id stored)?\]\s*/gi, '').replace(/^\[image with caption[^\]]*\]\s*/i, '').trim()
     const text = use.map(x => clean(x.body)).reverse().join('\n')
     const r = await fetch(API + '/api/parse', { method: 'POST', headers: headers(), body: JSON.stringify({ customer: code, text }) })
-    setBusy(''); setLines([...new Map((await r.json()).map(l => [l.item + l.subcategory + l.qty + l.unit, l])).values()]); setReview({ code, text, inboxId: use[0]?.id, open: openOrder(code), photoIds: use.filter(x => x.kind === 'image' || x.kind === 'document').map(x => x.id), imageFailed: use.some(x => /image reading failed/i.test(x.body || '')) }); setTab('review')
+    setBusy(''); setLines([...new Map((await r.json()).map(l => [(l.customer_text||'').toLowerCase().replace(/\s+/g,' ').trim() + '|' + l.item + l.qty + l.unit, l])).values()]); setReview({ code, text, inboxId: use[0]?.id, open: openOrder(code), photoIds: use.filter(x => x.kind === 'image' || x.kind === 'document').map(x => x.id), imageFailed: use.some(x => /image reading failed|human check|media id stored/i.test(x.body || '')) }); setTab('review')
     lastSeen.current = Math.max(0, ...inbox.map(x => x.id)); localStorage.setItem('sangamLastSeen', String(lastSeen.current))
+  }
+  async function rereadPhoto(code, id, existingText = '') {
+    setRereading(id); setReviewBanner('Reading photo again… this can take up to a minute.'); setTab('review')
+    if (!review || review.code !== code) { setReview({ code, text: existingText, inboxId: id, open: openOrder(code), photoIds: [id], imageFailed: true }); setLines([]) }
+    try {
+      const r = await fetchWithTimeout(fetch, API + '/api/reread-image', { method: 'POST', headers: headers(), body: JSON.stringify({ inbox_id: id, customer: code, existing_text: existingText }) }, 70000)
+      const d = await r.json().catch(() => ({}))
+      if (!r.ok) { setReviewBanner('Image reading failed — check photo. ' + (d.error || ('HTTP ' + r.status)) + ' Use View photo and type items manually, or try Re-read photo again.'); if (Array.isArray(d.lines) && d.lines.length) setLines(d.lines); setReview(prev => ({ ...(prev || { code }), code, inboxId: id, photoIds: [...new Set([...(prev?.photoIds || []), id])], imageFailed: true })); return }
+      setLines(d.lines || []); setReview(prev => ({ ...(prev || {}), code, text: d.text || '', inboxId: id, open: openOrder(code), photoIds: [...new Set([...(prev?.photoIds || []), id])], imageFailed: false }))
+      setReviewBanner('Photo read again — ' + (d.lines || []).length + ' rows below, in photo order. Check quantities/variants before saving.')
+      loadAll()
+    } catch (e) { setReviewBanner('Image reading failed — check photo. ' + (e.message || e) + ' Use View photo and type items manually, or try Re-read photo again.') }
+    finally { setRereading(null) }
   }
   async function saveOrder() {
     const r = await fetch(API + '/api/orders', { method: 'POST', headers: headers(), body: JSON.stringify({ customer: review.code, text: review.text, lines, inbox_id: review.inboxId }) })
@@ -190,10 +205,10 @@ function App() {
               {!labels[code] && <div className="clarify"><b>New customer — clarify first</b>
                 <input id={'co-' + code} placeholder="Company name" /><input id={'br-' + code} placeholder="Branch" />
                 <button onClick={() => saveCompany(code)}>Save company</button></div>}
-              <p>{rows.slice(0, 4).map(x => x.body.split('\n').filter(l => !/^(company name|branch|name)\s*:/i.test(l.trim())).join('\n')).join('\n').split('\n').filter((l,i,a) => { const n = s => s.toLowerCase().replace(/s\b/g,'').replace(/\s+/g,' ').trim(); return a.findIndex(x => n(x) === n(l)) === i }).join('\n')}</p>
+              <p>{rows.slice(0, 4).map(x => String(x.body||'').replace(/\[(?:image|document)[^\]]*(?:human check|image reading failed)[^\]]*\]/gi,'Photo order — check photo / Re-read photo').split('\n').filter(l => !/^(company name|branch|name)\s*:/i.test(l.trim())).join('\n')).join('\n').split('\n').filter((l,i,a) => { const n = s => s.toLowerCase().replace(/s\b/g,'').replace(/\s+/g,' ').trim(); return a.findIndex(x => n(x) === n(l)) === i }).join('\n')}</p>
               <p className="meta">{new Date(rows[0].created_at + 'Z').toLocaleString('en-IN', { timeZone: 'Asia/Kolkata' })}</p>
               {rows.filter(x => x.kind === 'image' || x.kind === 'document').map(x =>
-                <button key={x.id} onClick={() => viewPhoto(x.id)}>View photo</button>)}
+                <span key={x.id}><button onClick={() => viewPhoto(x.id)}>View photo</button><button disabled={rereading===x.id} onClick={() => rereadPhoto(code, x.id, rows.filter(y=>y.kind==='text').map(y=>y.body).reverse().join('\n'))}>{rereading===x.id ? 'Reading photo…' : 'Re-read photo'}</button></span>)}
               {rows.filter(x => x.kind === 'audio').map(x =>
                 <button key={x.id} onClick={async () => { const r = await fetch(API + '/api/transcribe', { method: 'POST', headers: headers(), body: JSON.stringify({ inbox_id: x.id }) }); const d = await r.json(); if (d.text) { const pr = await fetch(API + '/api/parse', { method: 'POST', headers: headers(), body: JSON.stringify({ customer: code, text: d.text }) }); setLines(await pr.json()); setReview({ code, text: d.text, inboxId: x.id }); setTab('review') } else alert('Transcription failed') }}>Transcribe voice</button>)}
               <button onClick={() => openCustomer(code, rows)}>{busy===code?'Opening…':'Open order'}</button>
@@ -217,8 +232,9 @@ function App() {
           {!review ? <p>Open a customer from New Orders.</p> : <div className="card">
             <b>Company: {(labels[review.code] || review.code).split(' — ')[0]}</b> <button onClick={async()=>{const co=prompt('Company name (exact Tally ledger name):',(labels[review.code]||'').split(' — ')[0]);if(!co)return;const br=prompt('Branch:',(labels[review.code]||'').split(' — ')[1]||'');await fetch(API+'/api/customers',{method:'PATCH',headers:headers(),body:JSON.stringify({code:review.code,label:co,branch:br||''})});loadAll()}}>Edit company / Tally name</button>{(labels[review.code]||'').includes(' — ') && <span> · Branch: {(labels[review.code]).split(' — ')[1]}</span>}<span className="meta"> · {review.code}</span>
             <p className="meta">{review.open ? `Open order #${review.open.id} (${review.open.workflow_status}) — new items will be added to it.` : 'No open order — this will be a new order.'}</p>
-            {review.imageFailed && <p className="err">Image reading failed for this order — check the photo and type the items manually. Do not confirm from the rows below alone.</p>}
-            {(review.photoIds || []).map(id => <button key={id} onClick={() => viewPhoto(id)}>View photo</button>)}
+            {reviewBanner && <p className={/failed/i.test(reviewBanner) ? 'err' : 'meta'}>{reviewBanner}</p>}
+            {review.imageFailed && <p className="err">Photo not converted yet — click Re-read photo. If reading fails, check the photo and type the items manually. Do not confirm from the rows below alone.</p>}
+            {(review.photoIds || []).map(id => <span key={id}><button onClick={() => viewPhoto(id)}>View photo</button><button disabled={rereading===id} onClick={() => rereadPhoto(review.code, id, review.text || '')}>{rereading===id ? 'Reading photo…' : 'Re-read photo'}</button></span>)}
             <table><thead><tr><th>Item</th><th>Qty</th><th>Unit</th><th>Previous rate</th><th>Billing rate</th><th></th><th>Status</th></tr></thead>
             <tbody>{lines.map((l, i) => <tr key={i} className={l.status.includes('Needs') ? 'warn' : ''}>
               <td><b>{l.item}</b><br /><span className="meta">{l.customer_text}{l.pack_info ? ' · '+l.pack_info : ''}</span>
