@@ -11,3 +11,15 @@ input,select{padding:9px;border:1px solid #b9c9dc;border-radius:8px;margin:4px}t
 .login input,.login button{width:100%;margin:8px 0}.err{color:#c0392b}.toast{position:fixed;right:20px;bottom:20px;background:#12263f;color:#fff;padding:14px 18px;border-radius:12px}
 
 .card{overflow-x:auto}table{min-width:0;font-size:14px}td input{width:90px}
+
+/* Loading UX: spinner, skeletons, subtle refresh bar — never a blank tab */
+.spinner{display:block;width:44px;height:44px;margin:20px auto 14px;border-radius:50%;border:5px solid #dce9f7;border-top-color:#2e75b6;animation:spin .8s linear infinite}
+.spinner-sm{display:inline-block;width:16px;height:16px;margin:0 6px 0 0;border-width:3px;vertical-align:-3px}
+@keyframes spin{to{transform:rotate(360deg)}}
+.skel{height:14px;border-radius:7px;margin:10px 0;background:linear-gradient(90deg,#e7eef6 25%,#f4f8fc 50%,#e7eef6 75%);background-size:200% 100%;animation:shimmer 1.4s infinite}
+.skel-short{width:60%}
+@keyframes shimmer{to{background-position:-200% 0}}
+.refresh-bar{position:sticky;top:0;z-index:20;background:#12263f;color:#fff;border-radius:10px;padding:8px 14px;margin-bottom:12px;font-size:13px;box-shadow:0 4px 14px rgba(18,38,63,.25)}
+.login-card{background:#fff;padding:36px;border-radius:16px;width:min(420px,92vw);text-align:center;box-shadow:0 8px 30px rgba(18,38,63,.15)}
+button:disabled{opacity:.6;cursor:wait}
+@media (prefers-reduced-motion:reduce){.spinner,.skel{animation:none}}

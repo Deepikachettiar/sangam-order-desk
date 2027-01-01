@@ -1,1 +1,50 @@
-<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Sangam Order Desk</title></head><body><div id="root"></div><script type="module" src="/src/main.jsx"></script></body></html>
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Sangam Order Desk</title>
+<style>
+  /* Instant boot screen: painted from this HTML before the JS bundle
+     downloads/executes, so the tab is never blank while loading.
+     React replaces #root contents on mount. */
+  *{box-sizing:border-box}
+  body{font-family:Segoe UI,Arial,sans-serif;margin:0;color:#16283f;background:#eef2f7}
+  .boot{min-height:100vh;display:flex;align-items:center;justify-content:center;padding:20px}
+  .boot-card{background:#fff;border-radius:16px;padding:36px 32px;width:min(420px,100%);text-align:center;box-shadow:0 8px 30px rgba(18,38,63,.15)}
+  .boot-card h1{font-size:24px;margin:0 0 6px;color:#12263f}
+  .boot-card p{margin:6px 0;color:#5a718c;font-size:14px}
+  .boot-spinner{width:44px;height:44px;margin:20px auto 14px;border-radius:50%;border:5px solid #dce9f7;border-top-color:#2e75b6;animation:boot-spin .8s linear infinite}
+  @keyframes boot-spin{to{transform:rotate(360deg)}}
+  .boot-skel{height:14px;border-radius:7px;margin:10px 0;background:linear-gradient(90deg,#e7eef6 25%,#f4f8fc 50%,#e7eef6 75%);background-size:200% 100%;animation:boot-shimmer 1.4s infinite}
+  .boot-skel.short{width:60%;margin-left:auto;margin-right:auto}
+  @keyframes boot-shimmer{to{background-position:-200% 0}}
+  @media (prefers-reduced-motion:reduce){.boot-spinner,.boot-skel{animation:none}}
+</style>
+</head>
+<body>
+<div id="root">
+  <div class="boot" role="status" aria-live="polite">
+    <div class="boot-card">
+      <h1>Sangam Order Desk</h1>
+      <div class="boot-spinner" aria-hidden="true"></div>
+      <p><strong>Loading your orders…</strong></p>
+      <p id="boot-status">Opening the desk — this should take a few seconds.</p>
+      <div class="boot-skel" aria-hidden="true"></div>
+      <div class="boot-skel short" aria-hidden="true"></div>
+      <div class="boot-skel" aria-hidden="true"></div>
+    </div>
+  </div>
+</div>
+<noscript><p style="text-align:center;padding:20px">Sangam Order Desk needs JavaScript enabled to load your orders.</p></noscript>
+<script>
+  // If the bundle/network is slow, say so on the loading screen instead
+  // of leaving a silent spinner. React mount removes this element.
+  setTimeout(function () {
+    var el = document.getElementById('boot-status')
+    if (el) el.textContent = 'Still loading — slow connection or server. Please wait, do not close this tab. If this stays for over a minute, check your internet and refresh.'
+  }, 8000)
+</script>
+<script type="module" src="/src/main.jsx"></script>
+</body>
+</html>

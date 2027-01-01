@@ -6,6 +6,18 @@ import { fetchWithTimeout, loadDashboardData } from './api.js'
 const API = 'https://sangam-order-desk.deepika28226.workers.dev'
 const STATUSES = ['New','Needs confirmation','Confirmed','Packing','Billed','Delivered','Cancelled']
 
+// Loading placeholder shown instead of a blank area while a tab's data loads.
+function Skeleton({ label = 'Loading…', rows = 3 }) {
+  return (<div className="card" role="status" aria-live="polite">
+    <p className="meta"><span className="spinner spinner-sm" aria-hidden="true" /> {label}</p>
+    {Array.from({ length: rows }).map((_, i) => <div key={i} className={'skel' + (i % 2 ? ' skel-short' : '')} aria-hidden="true" />)}
+  </div>)
+}
+// 688 catalogue <option>s: memoised so typing in review rows doesn't re-render them.
+const CatalogueDatalist = React.memo(function CatalogueDatalist({ items }) {
+  return <datalist id="catalogueNames">{items.map((x, i) => <option key={i} value={x.name} />)}</datalist>
+})
+
 function App() {
   const [key, setKey] = useState('')
   const [session, setSession] = useState(() => { const t = localStorage.getItem('sangamSession') || ''; const exp = Number(localStorage.getItem('sangamSessionExp') || 0); return t && exp > Date.now() ? t : '' })
@@ -31,6 +43,14 @@ function App() {
   const [saving, setSaving] = useState(false)
   const [items, setItems] = useState([])
   const [search, setSearch] = useState('')
+  const [refreshing, setRefreshing] = useState(false) // background poll/manual refresh: keep content, show subtle bar
+  const [hasLoaded, setHasLoaded] = useState(false) // first dashboard data arrived (vs still loading)
+  const [catalogueLoading, setCatalogueLoading] = useState(false)
+  const [catalogueError, setCatalogueError] = useState('')
+  const [catLimit, setCatLimit] = useState(100) // catalogue renders in pages, not 688 cards at once
+  const [systemLoading, setSystemLoading] = useState(false)
+  const [systemError, setSystemError] = useState('')
+  const [loginBusy, setLoginBusy] = useState(false)
   const [dateFilter, setDateFilter] = useState('All')
   const [customDate, setCustomDate] = useState('')
   const lastSeen = useRef(parseInt(localStorage.getItem('sangamLastSeen') || '0'))
@@ -50,6 +70,7 @@ function App() {
   async function loadAll() {
     if (loadInFlight.current) return false
     loadInFlight.current = true
+    setRefreshing(true)
     try {
       const r = await loadDashboardData(fetch, API, headers())
       if (r.unauthorised) {
@@ -62,7 +83,7 @@ function App() {
       if (r.orders) setOrders(r.orders)
       setLoggedIn(true)
       setLoadError(r.errors.length ? 'Some data could not load (' + r.errors.join('; ') + '). Check your internet, then Retry.' : '')
-      if (r.okCount > 0) loadCatalogue()
+      if (r.okCount > 0) { setHasLoaded(true); deferCatalogue() }
       const rows = r.inbox || []
       const fresh = rows.filter(x => x.kind !== 'status' && x.id > lastSeen.current)
       if (fresh.length && loggedIn) {
@@ -72,11 +93,12 @@ function App() {
       }
       return r.okCount > 0
     } catch (e) {
-      setLoggedIn(true)
+      setLoggedIn(true); setHasLoaded(true)
       setLoadError('Orders could not load (' + (e.message || e) + '). Check your internet, then Retry.')
       return false
     } finally {
       loadInFlight.current = false
+      setRefreshing(false)
       setLoading(false)
     }
   }
@@ -91,27 +113,42 @@ function App() {
     } catch { setLoading(false); setToast('Could not reach the server — check internet and login again') }
   })() }, [])
   useEffect(() => { if (session && !loggedIn) loadAll() }, [session])
-  useEffect(() => { if (!loggedIn) return; const t = setInterval(loadAll, 15000); return () => clearInterval(t) }, [loggedIn, session])
+  useEffect(() => { if (!loggedIn) return; const t = setInterval(() => { if (!document.hidden) loadAll() }, 15000); return () => clearInterval(t) }, [loggedIn, session])
 
   // Catalogue loads once when the dashboard opens; the 15s poll refreshes only inbox/orders.
   // Reload happens only on explicit Refresh or after adding an item.
+  // Catalogue (688 items) is non-critical for first paint: fetch it in idle
+  // time after orders are on screen, never blocking the loading screen.
+  function deferCatalogue() {
+    if (catalogueLoaded.current) return
+    const run = () => loadCatalogue()
+    if ('requestIdleCallback' in window) requestIdleCallback(run, { timeout: 3000 })
+    else setTimeout(run, 800)
+  }
   async function loadCatalogue(force = false) {
     if (catalogueLoaded.current && !force) return
     catalogueLoaded.current = true
-    try { const r = await fetchWithTimeout(fetch, API + '/api/items', { headers: headers() }, 20000); if (r.ok) { const rows = await r.json(); if (Array.isArray(rows)) setItems(rows); else catalogueLoaded.current = false } else catalogueLoaded.current = false }
-    catch { catalogueLoaded.current = false }
+    setCatalogueLoading(true); setCatalogueError('')
+    try { const r = await fetchWithTimeout(fetch, API + '/api/items', { headers: headers() }, 20000); if (r.ok) { const rows = await r.json(); if (Array.isArray(rows)) setItems(rows); else { catalogueLoaded.current = false; setCatalogueError('Catalogue returned unexpected data — Retry.') } } else { catalogueLoaded.current = false; setCatalogueError('Catalogue could not load (HTTP ' + r.status + ') — Retry.') } }
+    catch (e) { catalogueLoaded.current = false; setCatalogueError('Catalogue could not load (' + (e.message || e) + '). Check internet, then Retry.') }
+    finally { setCatalogueLoading(false) }
   }
   async function login(e) {
-    e.preventDefault()
+    e.preventDefault(); if (loginBusy) return; setLoginBusy(true)
     let r
     try { r = await fetchWithTimeout(fetch, API + '/api/session', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ key }) }) }
-    catch { setToast('Could not reach the server — check internet and try again'); return }
-    if (!r.ok) { setToast('Wrong password'); return }
-    const d = await r.json(); localStorage.setItem('sangamSession', d.token); localStorage.setItem('sangamSessionExp', String(Date.parse(d.expires_at))); localStorage.removeItem('sangamKey'); setSession(d.token); setKey('')
+    catch { setLoginBusy(false); setToast('Could not reach the server — check internet and try again'); return }
+    if (!r.ok) { setLoginBusy(false); setToast('Wrong password'); return }
+    const d = await r.json(); localStorage.setItem('sangamSession', d.token); localStorage.setItem('sangamSessionExp', String(Date.parse(d.expires_at))); localStorage.removeItem('sangamKey'); setSession(d.token); setKey(''); setLoginBusy(false); setLoading(true)
     if ('Notification' in window && Notification.permission === 'default') Notification.requestPermission()
   }
   function logout() { localStorage.removeItem('sangamKey'); localStorage.removeItem('sangamSession'); localStorage.removeItem('sangamSessionExp'); location.reload() }
-  async function loadSystem() { const r = await fetch(API + '/api/admin/status', { headers: headers() }); if (r.ok) setSystem(await r.json()) }
+  async function loadSystem() {
+    setSystemLoading(true); setSystemError('')
+    try { const r = await fetchWithTimeout(fetch, API + '/api/admin/status', { headers: headers() }, 20000); if (r.ok) setSystem(await r.json()); else setSystemError('System status could not load (HTTP ' + r.status + ') — Refresh status to retry.') }
+    catch (e) { setSystemError('System status could not load (' + (e.message || e) + '). Check internet, then Refresh status.') }
+    finally { setSystemLoading(false) }
+  }
   async function downloadBackup() { const r = await fetch(API + '/api/admin/export', { method: 'POST', headers: headers() }); if (!r.ok) return alert('Backup failed'); const a = document.createElement('a'); a.href = URL.createObjectURL(await r.blob()); a.download = 'sangam-order-desk-backup-' + new Date().toISOString().slice(0,10) + '.json'; a.click() }
 
   // Photo opens in an in-page viewer: window.open after an async fetch is
@@ -133,7 +170,9 @@ function App() {
     const use = fresh.length ? fresh : orderRows.slice(0, 1)
     const clean = b => String(b || '').replace(/^\[image order\]\s*/i, '').replace(/\[(?:image|document|audio|voice|video|message)(?: with caption)?\s*(?:received)?\s*[-—]\s*(?:human check|image reading failed, check photo)(?:\s*-\s*media id stored)?\]\s*/gi, '').replace(/^\[image with caption[^\]]*\]\s*/i, '').trim()
     const text = use.map(x => clean(x.body)).reverse().join('\n')
-    const r = await fetch(API + '/api/parse', { method: 'POST', headers: headers(), body: JSON.stringify({ customer: code, text }) })
+    let r
+    try { r = await fetchWithTimeout(fetch, API + '/api/parse', { method: 'POST', headers: headers(), body: JSON.stringify({ customer: code, text }) }, 60000) }
+    catch (e) { setBusy(''); setReview({ code, text, inboxId: use[0]?.id, open: openOrder(code), photoIds: use.filter(x => x.kind === 'image' || x.kind === 'document').map(x => x.id) }); setReviewBanner('Order reading failed (' + (e.message || e) + '). Check internet and Open order again, or use Add item to type items manually.'); return }
     setBusy(''); setLines([...new Map((await r.json()).map(l => [(l.customer_text||'').toLowerCase().replace(/s\b/g,'').replace(/\s+/g,' ').trim() + '|' + l.item + l.qty + l.unit, l])).values()]); setReview({ code, text, inboxId: use[0]?.id, open: openOrder(code), photoIds: use.filter(x => x.kind === 'image' || x.kind === 'document').map(x => x.id), imageFailed: use.some(x => /image reading failed|human check|media id stored/i.test(x.body || '')) }); setTab('review')
     lastSeen.current = Math.max(0, ...inbox.map(x => x.id)); localStorage.setItem('sangamLastSeen', String(lastSeen.current))
   }
@@ -211,12 +250,12 @@ function App() {
     await fetch(API + '/api/customers', { method: 'PATCH', headers: headers(), body: JSON.stringify({ code, label: name, branch }) }); loadAll()
   }
 
-  if (loading) return (<div className="login"><div><h1>Sangam Order Desk</h1><p>Loading your orders…</p><p className="meta">This should take a few seconds. If it cannot load, you will see a Retry option — it will not stay here.</p></div></div>)
+  if (loading) return (<div className="login"><div className="login-card" role="status" aria-live="polite"><h1>Sangam Order Desk</h1><div className="spinner" aria-hidden="true" /><p><strong>Loading your orders…</strong></p><p className="meta">This should take a few seconds. If it cannot load, you will see a Retry option — it will not stay here.</p><div className="skel" aria-hidden="true" /><div className="skel skel-short" aria-hidden="true" /></div></div>)
   if (!loggedIn) return (
     <div className="login"><form onSubmit={login}>
       <h1>Sangam Order Desk</h1><p>Login to see customer orders</p>
       <input type="password" placeholder="Password" value={key} onChange={e => setKey(e.target.value)} />
-      <button>Login</button>{toast && <p className="err">{toast}</p>}
+      <button disabled={loginBusy}>{loginBusy ? 'Logging in…' : 'Login'}</button>{toast && <p className="err">{toast}</p>}
     </form></div>
   )
 
@@ -241,9 +280,11 @@ function App() {
         <button onClick={logout} className="logout">Logout</button>
       </aside>
       <main>
+        {refreshing && hasLoaded && <div className="refresh-bar" role="status" aria-live="polite"><span className="spinner spinner-sm" aria-hidden="true" /> Refreshing…</div>}
         {loadError && <div className="card"><p className="err">{loadError}</p><button onClick={() => { setLoadError(''); loadAll(); loadCatalogue(true) }}>Retry loading</button></div>}
         {tab === 'queue' && <><h2>New Orders</h2>
-          {Object.keys(byCustomer).length === 0 && <p>No customer messages yet.</p>}{Object.entries(byCustomer).map(([code, rows]) => (
+          {!hasLoaded && <Skeleton label="Loading new orders…" />}
+          {hasLoaded && Object.keys(byCustomer).length === 0 && <p>No customer messages yet.</p>}{Object.entries(byCustomer).map(([code, rows]) => (
             <div className="card" key={code}>
               <b>{labels[code] || code}</b> <span className="meta">{code} · ending {rows[0].sender_last4}</span>
               {openOrder(code) && <span className="pill">Open order #{openOrder(code).id} · {openOrder(code).workflow_status}</span>}
@@ -263,7 +304,7 @@ function App() {
           <div className="card"><label>Date <select value={dateFilter} onChange={e => setDateFilter(e.target.value)}>{['All','Today','Yesterday','Last week','Last month','Custom'].map(f => <option key={f}>{f}</option>)}</select></label>
           {dateFilter === 'Custom' && <input type="date" value={customDate} onChange={e => setCustomDate(e.target.value)} />}
           <label>Status <select value={filter} onChange={e => setFilter(e.target.value)}>{['All', ...STATUSES, 'Unpaid', 'Paid'].map(f => <option key={f}>{f}</option>)}</select></label></div>
-          <p className="meta">{filtered.length} orders</p>{filtered.length === 0 && <p>No orders match these filters. Change Date/Status above.</p>}{filtered.map(o => { const ls = JSON.parse(o.lines_json || '[]'); return (
+          {!hasLoaded ? <Skeleton label="Loading orders…" /> : <><p className="meta">{filtered.length} orders</p>{filtered.length === 0 && <p>No orders match these filters. Change Date/Status above.</p>}</>}{filtered.map(o => { const ls = JSON.parse(o.lines_json || '[]'); return (
             <div className="card" key={o.id} onClick={() => { setLines(ls); setReview({ code: o.customer_code, text: o.raw_text || '', inboxId: o.last_inbox_id }); setTab('review') }}>
               <b>Order #{o.id}</b> · {labels[o.customer_code] || o.customer_code} <span className="meta">{new Date(o.created_at + 'Z').toLocaleString('en-IN', { timeZone: 'Asia/Kolkata' })} · {ls.length} items · Rs {ls.reduce((s,l) => s + (parseFloat(l.qty)||0)*(parseFloat(l.rate)||0), 0).toFixed(2)}</span> <button>Open order</button>
               <p>{ls.map(l => `${l.item}${l.subcategory ? ' (' + l.subcategory + ')' : ''} x ${l.qty ?? '?'} ${l.unit}`).join(', ')}</p>
@@ -290,7 +331,7 @@ function App() {
             {review.imageFailed && <p className="err">Photo not converted yet — click Re-read photo. If reading fails, check the photo and use Add item to type items manually. Do not confirm from the rows below alone.</p>}
             {(review.photoIds || []).map(id => <span key={id}><button type="button" onClick={() => viewPhoto(id)}>View photo</button><button type="button" disabled={rereading===id} onClick={() => rereadPhoto(review.code, id, '')}>{rereading===id ? 'Reading photo…' : 'Re-read photo'}</button></span>)}
             <button type="button" onClick={addBlankRow}>+ Add item</button>
-            <datalist id="catalogueNames">{items.map((x,i) => <option key={i} value={x.name} />)}</datalist>
+            {items.length > 0 && <CatalogueDatalist items={items} />}{catalogueLoading && items.length === 0 && <p className="meta"><span className="spinner spinner-sm" aria-hidden="true" /> Loading catalogue for item suggestions… you can still type items manually.</p>}
             <table><thead><tr><th>Item</th><th>Qty</th><th>Unit</th><th>Previous rate</th><th>Billing rate</th><th></th><th>Status</th></tr></thead>
             <tbody>{lines.map((l, i) => <tr key={i} className={String(l.status||'').includes('Needs') ? 'warn' : ''}>
               <td><input list="catalogueNames" placeholder="Item name" value={l.item || ''} onChange={e => updateLine(i, { item: e.target.value })} style={{width:200}} /><br />
@@ -302,7 +343,7 @@ function App() {
                 {l.previous_rate != null && l.rate !== '' && l.rate != null && Number(l.rate) !== Number(l.previous_rate) && <label className="meta"><input type="checkbox" checked={!!l.store_default} onChange={e => updateLine(i, { store_default: e.target.checked })} style={{width:'auto'}} /> Store as this customer's default rate</label>}</td>
               <td><button type="button" onClick={() => setLines(lines.filter((_, j) => j !== i))}>Remove</button></td>
               <td>{l.status}{l.brand_source==='remembered' && <><br /><span className="meta">Brand remembered from previous order</span></>}<br /><span className="meta">{l.question}</span>{String(l.status||'').includes('Needs') && <><br /><button type="button" onClick={() => updateLine(i, { status: 'Confirmed', question: '' })}>Confirm</button></>}</td></tr>)}</tbody></table>
-            {lines.length === 0 && <p className="meta">No rows yet — click + Add item to add one manually.</p>}
+            {busy && lines.length === 0 ? <Skeleton label="Reading order…" rows={4} /> : lines.length === 0 && <p className="meta">No rows yet — click + Add item to add one manually.</p>}
             <button type="button" onClick={addBlankRow}>+ Add item</button>
             {catalogueForm && <div className="clarify"><b>Add to catalogue</b> <span className="meta">(from: {catalogueForm.aliases})</span><br />
               <input placeholder="Catalogue item name" value={catalogueForm.name} onChange={e => setCatalogueForm({ ...catalogueForm, name: e.target.value })} style={{minWidth:240}} />
@@ -322,16 +363,23 @@ function App() {
               <button type="button" onClick={() => setWaConfirm(false)}>Cancel</button></div>}
           </div>}
         </>}
-        {tab === 'catalogue' && <><h2>Catalogue ({items.length} items)</h2><button onClick={() => loadCatalogue(true)}>Refresh catalogue</button><div className="card"><b>Chettiar — Our Brand ({items.filter(x=>x.category.includes('Chettiar')).length})</b>{items.filter(x=>x.category.includes('Chettiar')).map((x,i)=><div key={i}>{x.name} · {x.subcategory} · {x.unit}</div>)}</div>
-          <input placeholder="Search items" value={search} onChange={e => setSearch(e.target.value)} />
+        {tab === 'catalogue' && <><h2>Catalogue ({items.length} items)</h2><button disabled={catalogueLoading} onClick={() => loadCatalogue(true)}>{catalogueLoading ? 'Loading catalogue…' : 'Refresh catalogue'}</button>
+          {catalogueError && <div className="card"><p className="err">{catalogueError}</p><button onClick={() => loadCatalogue(true)}>Retry loading catalogue</button></div>}
+          {catalogueLoading && items.length === 0 && <Skeleton label="Loading catalogue (688 items)…" rows={5} />}<div className="card"><b>Chettiar — Our Brand ({items.filter(x=>x.category.includes('Chettiar')).length})</b>{items.filter(x=>x.category.includes('Chettiar')).map((x,i)=><div key={i}>{x.name} · {x.subcategory} · {x.unit}</div>)}</div>
+          <input placeholder="Search items" value={search} onChange={e => { setSearch(e.target.value); setCatLimit(100) }} />
           <div className="card"><b>Add new item</b><br />
             <input id="newItemName" placeholder="Item name" /><input id="newItemCat" placeholder="Category" /><input id="newItemSub" placeholder="Subcategory" /><input id="newItemUnit" placeholder="Unit (nos/pkt/box)" />
             <button onClick={async () => { const name = document.getElementById('newItemName').value.trim(); if (!name) return alert('Enter item name'); const r = await fetch(API + '/api/items', { method: 'POST', headers: headers(), body: JSON.stringify({ name, category: document.getElementById('newItemCat').value, subcategory: document.getElementById('newItemSub').value, unit: document.getElementById('newItemUnit').value || 'nos', aliases: name }) }); alert(r.ok ? 'Added: ' + name : 'Could not add'); if (r.ok) loadCatalogue(true) }}>Add item</button></div>
-          {items.filter(x => (x.name + x.category + (x.subcategory||'')).toLowerCase().includes(search.toLowerCase())).slice(0, 200).map((x, i) =>
-            <div className="card" key={i}><b>{x.name}</b> <span className="meta">{x.category} / {x.subcategory} · {x.unit}</span></div>)}</>}
+          {(() => { const matches = items.filter(x => (x.name + x.category + (x.subcategory||'')).toLowerCase().includes(search.toLowerCase())); return <>
+            {items.length > 0 && <p className="meta">Showing {Math.min(catLimit, matches.length)} of {matches.length} matching items{search ? ' for “' + search + '”' : ''}.</p>}
+            {matches.slice(0, catLimit).map((x, i) =>
+              <div className="card" key={i}><b>{x.name}</b> <span className="meta">{x.category} / {x.subcategory} · {x.unit}</span></div>)}
+            {matches.length > catLimit && <button onClick={() => setCatLimit(catLimit + 100)}>Show more items ({matches.length - catLimit} remaining)</button>}
+          </> })()}</>}
         {tab === 'system' && <><h2>System</h2>
-          <div className="card"><button onClick={loadSystem}>Refresh status</button> <button onClick={downloadBackup}>Download backup</button>
-          {!system ? <p className="meta">Loading system status…</p> : <>
+          <div className="card"><button disabled={systemLoading} onClick={loadSystem}>{systemLoading ? 'Loading status…' : 'Refresh status'}</button> <button onClick={downloadBackup}>Download backup</button>
+          {systemError && <p className="err">{systemError}</p>}
+          {!system ? (systemLoading || !systemError ? <Skeleton label="Loading system status…" /> : <p className="meta">No system status yet — Refresh status to retry.</p>) : <>
             <p><b>Version:</b> {system.version} · <b>Session:</b> {system.config.session_hours} hours · <b>AI:</b> {system.config.ai_configured ? 'on' : 'off'} · <b>WhatsApp sending:</b> {system.config.whatsapp_sending_configured ? 'configured' : 'not configured'} · <b>Webhook signature:</b> {system.config.webhook_signature_configured ? 'verified' : 'NOT configured — add META_APP_SECRET'}</p>
             <p><b>Messages:</b> {system.counts.inbox_messages} · <b>Orders:</b> {system.counts.orders} · <b>Catalogue:</b> {system.counts.catalogue_items} · <b>Failed deliveries:</b> {system.counts.failed_deliveries} · <b>Errors (24h):</b> {system.counts.system_errors_24h}</p>
             <p className="meta">Last message (UTC): {system.last_inbox_at || '—'}</p>
@@ -339,6 +387,8 @@ function App() {
             <h3>Recent changes (audit)</h3>{system.recent_audit.length === 0 ? <p className="meta">None recorded yet.</p> : system.recent_audit.map((x,i) => <p key={i}>{x.action} · {x.entity} {x.entity_id} {x.customer_code} — {x.details} <span className="meta">{x.created_at} UTC</span></p>)}
           </>}</div></>}
         {tab === 'status' && <><h2>Delivery Status</h2>
+          {!hasLoaded && <Skeleton label="Loading delivery status…" />}
+          {hasLoaded && inbox.filter(x => x.kind === 'status').length === 0 && <p>No delivery updates yet.</p>}
           {Object.values(inbox.filter(x => x.kind === 'status').reduce((m,x) => { if (!m[x.customer_code]) m[x.customer_code] = x; return m }, {})).map(x => <div className="card" key={x.id}><b>{x.body.replace('[delivery ','').replace(']','')}</b> <span className="meta">{labels[x.customer_code] || x.customer_code} · {new Date(x.created_at + 'Z').toLocaleString('en-IN', { timeZone: 'Asia/Kolkata' })}</span></div>)}</>}
       </main>
       {photo && <div className="card" style={{ position: 'fixed', inset: '4% 4% auto 4%', zIndex: 50, maxHeight: '92vh', overflow: 'auto' }}>
