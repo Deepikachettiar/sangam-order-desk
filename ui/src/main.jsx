@@ -1,6 +1,7 @@
 import React, { useEffect, useRef, useState } from 'react'
 import { createRoot } from 'react-dom/client'
 import './style.css'
+import { fetchWithTimeout, loadDashboardData } from './api.js'
 
 const API = 'https://sangam-order-desk.deepika28226.workers.dev'
 const STATUSES = ['New','Needs confirmation','Confirmed','Packing','Billed','Delivered','Cancelled']
@@ -18,6 +19,7 @@ function App() {
   const [review, setReview] = useState(null)
   const [lines, setLines] = useState([])
   const [toast, setToast] = useState('')
+  const [loadError, setLoadError] = useState('')
   const [busy, setBusy] = useState('')
   const [items, setItems] = useState([])
   const [search, setSearch] = useState('')
@@ -25,6 +27,7 @@ function App() {
   const [customDate, setCustomDate] = useState('')
   const lastSeen = useRef(parseInt(localStorage.getItem('sangamLastSeen') || '0'))
   const catalogueLoaded = useRef(false)
+  const loadInFlight = useRef(false)
 
   const headers = () => session ? { 'Content-Type': 'application/json', 'Authorization': 'Bearer ' + session } : { 'Content-Type': 'application/json', 'x-dashboard-key': key }
   const labels = {}
@@ -33,22 +36,52 @@ function App() {
   orders.forEach(o => { processedMax[o.customer_code] = Math.max(processedMax[o.customer_code] || 0, o.last_inbox_id || 0) })
   const openOrder = code => orders.find(o => o.customer_code === code && !['Billed','Delivered','Cancelled'].includes(o.workflow_status || 'New'))
 
+  // Inbox and orders load independently with timeouts (see api.js).
+  // A slow/failing endpoint shows an error banner with Retry and the
+  // navigation shell — it must never leave the app on "Loading…" forever.
   async function loadAll() {
-    const [a, b] = await Promise.all([
-      fetch(API + '/api/inbox', { headers: headers() }),
-      fetch(API + '/api/orders', { headers: headers() })
-    ])
-    if (!a.ok) { setLoading(false); if (a.status === 401) { localStorage.removeItem('sangamSession'); localStorage.removeItem('sangamSessionExp'); setSession(''); setLoggedIn(false) } setToast('Session expired or wrong password — please login again'); return false }
-    setLoading(false); const rows = await a.json(); setInbox(rows); setOrders(await b.json()); setLoggedIn(true); loadCatalogue()
-    const fresh = rows.filter(x => x.kind !== 'status' && x.id > lastSeen.current)
-    if (fresh.length && loggedIn) {
-      setToast('New order from ' + (labels[fresh[0].customer_code] || fresh[0].customer_code))
-      if ('Notification' in window && Notification.permission === 'granted')
-        new Notification('New Sangam order', { body: 'Message from ' + (labels[fresh[0].customer_code] || fresh[0].customer_code) })
+    if (loadInFlight.current) return false
+    loadInFlight.current = true
+    try {
+      const r = await loadDashboardData(fetch, API, headers())
+      if (r.unauthorised) {
+        localStorage.removeItem('sangamSession'); localStorage.removeItem('sangamSessionExp')
+        setSession(''); setLoggedIn(false); setLoadError('')
+        setToast('Session expired or wrong password — please login again')
+        return false
+      }
+      if (r.inbox) setInbox(r.inbox)
+      if (r.orders) setOrders(r.orders)
+      setLoggedIn(true)
+      setLoadError(r.errors.length ? 'Some data could not load (' + r.errors.join('; ') + '). Check your internet, then Retry.' : '')
+      if (r.okCount > 0) loadCatalogue()
+      const rows = r.inbox || []
+      const fresh = rows.filter(x => x.kind !== 'status' && x.id > lastSeen.current)
+      if (fresh.length && loggedIn) {
+        setToast('New order from ' + (labels[fresh[0].customer_code] || fresh[0].customer_code))
+        if ('Notification' in window && Notification.permission === 'granted')
+          new Notification('New Sangam order', { body: 'Message from ' + (labels[fresh[0].customer_code] || fresh[0].customer_code) })
+      }
+      return r.okCount > 0
+    } catch (e) {
+      setLoggedIn(true)
+      setLoadError('Orders could not load (' + (e.message || e) + '). Check your internet, then Retry.')
+      return false
+    } finally {
+      loadInFlight.current = false
+      setLoading(false)
     }
-    return true
   }
-  useEffect(() => { (async () => { if (session) { loadAll(); return } const old = localStorage.getItem('sangamKey'); if (old) { const r = await fetch(API + '/api/session', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ key: old }) }); if (r.ok) { const d = await r.json(); localStorage.setItem('sangamSession', d.token); localStorage.setItem('sangamSessionExp', String(Date.parse(d.expires_at))); localStorage.removeItem('sangamKey'); setSession(d.token) } else setLoading(false) } })() }, [])
+  useEffect(() => { (async () => {
+    if (session) { loadAll(); return }
+    const old = localStorage.getItem('sangamKey')
+    if (!old) { setLoading(false); return }
+    try {
+      const r = await fetchWithTimeout(fetch, API + '/api/session', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ key: old }) })
+      if (r.ok) { const d = await r.json(); localStorage.setItem('sangamSession', d.token); localStorage.setItem('sangamSessionExp', String(Date.parse(d.expires_at))); localStorage.removeItem('sangamKey'); setSession(d.token) }
+      else { setLoading(false); setToast('Session expired — please login again') }
+    } catch { setLoading(false); setToast('Could not reach the server — check internet and login again') }
+  })() }, [])
   useEffect(() => { if (session && !loggedIn) loadAll() }, [session])
   useEffect(() => { if (!loggedIn) return; const t = setInterval(loadAll, 15000); return () => clearInterval(t) }, [loggedIn, session])
 
@@ -57,12 +90,14 @@ function App() {
   async function loadCatalogue(force = false) {
     if (catalogueLoaded.current && !force) return
     catalogueLoaded.current = true
-    try { const r = await fetch(API + '/api/items', { headers: headers() }); if (r.ok) setItems(await r.json()); else catalogueLoaded.current = false }
+    try { const r = await fetchWithTimeout(fetch, API + '/api/items', { headers: headers() }, 20000); if (r.ok) { const rows = await r.json(); if (Array.isArray(rows)) setItems(rows); else catalogueLoaded.current = false } else catalogueLoaded.current = false }
     catch { catalogueLoaded.current = false }
   }
   async function login(e) {
     e.preventDefault()
-    const r = await fetch(API + '/api/session', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ key }) })
+    let r
+    try { r = await fetchWithTimeout(fetch, API + '/api/session', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ key }) }) }
+    catch { setToast('Could not reach the server — check internet and try again'); return }
     if (!r.ok) { setToast('Wrong password'); return }
     const d = await r.json(); localStorage.setItem('sangamSession', d.token); localStorage.setItem('sangamSessionExp', String(Date.parse(d.expires_at))); localStorage.removeItem('sangamKey'); setSession(d.token); setKey('')
     if ('Notification' in window && Notification.permission === 'default') Notification.requestPermission()
@@ -101,7 +136,7 @@ function App() {
     alert(r.ok ? 'Added to catalogue: ' + name : 'Could not add'); if (r.ok) loadCatalogue(true)
   }
 
-  if (loading) return (<div className="login"><div><h1>Sangam Order Desk</h1><p>Loading your orders…</p></div></div>)
+  if (loading) return (<div className="login"><div><h1>Sangam Order Desk</h1><p>Loading your orders…</p><p className="meta">This should take a few seconds. If it cannot load, you will see a Retry option — it will not stay here.</p></div></div>)
   if (!loggedIn) return (
     <div className="login"><form onSubmit={login}>
       <h1>Sangam Order Desk</h1><p>Login to see customer orders</p>
@@ -131,6 +166,7 @@ function App() {
         <button onClick={logout} className="logout">Logout</button>
       </aside>
       <main>
+        {loadError && <div className="card"><p className="err">{loadError}</p><button onClick={() => { setLoadError(''); loadAll(); loadCatalogue(true) }}>Retry loading</button></div>}
         {tab === 'queue' && <><h2>New Orders</h2>
           {Object.keys(byCustomer).length === 0 && <p>No customer messages yet.</p>}{Object.entries(byCustomer).map(([code, rows]) => (
             <div className="card" key={code}>
