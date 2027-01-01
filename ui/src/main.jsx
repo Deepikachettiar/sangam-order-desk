@@ -21,6 +21,7 @@ function App() {
   const [toast, setToast] = useState('')
   const [loadError, setLoadError] = useState('')
   const [busy, setBusy] = useState('')
+  const [photo, setPhoto] = useState(null) // {url} | {error} | {loading:true}
   const [items, setItems] = useState([])
   const [search, setSearch] = useState('')
   const [dateFilter, setDateFilter] = useState('All')
@@ -106,13 +107,27 @@ function App() {
   async function loadSystem() { const r = await fetch(API + '/api/admin/status', { headers: headers() }); if (r.ok) setSystem(await r.json()) }
   async function downloadBackup() { const r = await fetch(API + '/api/admin/export', { method: 'POST', headers: headers() }); if (!r.ok) return alert('Backup failed'); const a = document.createElement('a'); a.href = URL.createObjectURL(await r.blob()); a.download = 'sangam-order-desk-backup-' + new Date().toISOString().slice(0,10) + '.json'; a.click() }
 
+  // Photo opens in an in-page viewer: window.open after an async fetch is
+  // eaten by popup blockers, which made View photo look dead.
+  async function viewPhoto(id) {
+    setPhoto({ loading: true })
+    try {
+      const r = await fetchWithTimeout(fetch, API + '/api/media/' + id, { headers: headers() }, 20000)
+      if (!r.ok) { const d = await r.json().catch(() => ({})); setPhoto({ error: 'Photo could not load' + (d.error ? ': ' + d.error : ' (HTTP ' + r.status + ')') + '. The WhatsApp media may have expired — ask the customer to resend, or check the original chat.' }); return }
+      const blob = await r.blob()
+      if (!blob.size) { setPhoto({ error: 'Photo came back empty — the WhatsApp media may have expired. Ask the customer to resend.' }); return }
+      setPhoto({ url: URL.createObjectURL(blob) })
+    } catch (e) { setPhoto({ error: 'Photo could not load (' + (e.message || e) + '). Check internet and try again.' }) }
+  }
   async function openCustomer(code, rows) {
     setBusy(code); setTab('review'); setReview({ code, text: 'Reading order…', inboxId: null, open: openOrder(code) }); setLines([])
-    const fresh = rows.filter(x => x.kind === 'text' && x.id > (processedMax[code] || 0))
-    const use = fresh.length ? fresh : rows.filter(x => x.kind === 'text').slice(0, 1)
-    const text = use.map(x => x.body).reverse().join('\n')
+    const orderRows = rows.filter(x => ['text','image','document'].includes(x.kind))
+    const fresh = orderRows.filter(x => x.id > (processedMax[code] || 0))
+    const use = fresh.length ? fresh : orderRows.slice(0, 1)
+    const clean = b => String(b || '').replace(/^\[image order\]\s*/i, '').replace(/^\[image with caption[^\]]*\]\s*/i, '')
+    const text = use.map(x => clean(x.body)).reverse().join('\n')
     const r = await fetch(API + '/api/parse', { method: 'POST', headers: headers(), body: JSON.stringify({ customer: code, text }) })
-    setBusy(''); setLines([...new Map((await r.json()).map(l => [l.item + l.subcategory + l.qty + l.unit, l])).values()]); setReview({ code, text, inboxId: use[0]?.id, open: openOrder(code) }); setTab('review')
+    setBusy(''); setLines([...new Map((await r.json()).map(l => [l.item + l.subcategory + l.qty + l.unit, l])).values()]); setReview({ code, text, inboxId: use[0]?.id, open: openOrder(code), photoIds: use.filter(x => x.kind === 'image' || x.kind === 'document').map(x => x.id), imageFailed: use.some(x => /image reading failed/i.test(x.body || '')) }); setTab('review')
     lastSeen.current = Math.max(0, ...inbox.map(x => x.id)); localStorage.setItem('sangamLastSeen', String(lastSeen.current))
   }
   async function saveOrder() {
@@ -178,7 +193,7 @@ function App() {
               <p>{rows.slice(0, 4).map(x => x.body.split('\n').filter(l => !/^(company name|branch|name)\s*:/i.test(l.trim())).join('\n')).join('\n').split('\n').filter((l,i,a) => { const n = s => s.toLowerCase().replace(/s\b/g,'').replace(/\s+/g,' ').trim(); return a.findIndex(x => n(x) === n(l)) === i }).join('\n')}</p>
               <p className="meta">{new Date(rows[0].created_at + 'Z').toLocaleString('en-IN', { timeZone: 'Asia/Kolkata' })}</p>
               {rows.filter(x => x.kind === 'image' || x.kind === 'document').map(x =>
-                <button key={x.id} onClick={async () => { const r = await fetch(API + '/api/media/' + x.id, { headers: headers() }); window.open(URL.createObjectURL(await r.blob()), '_blank') }}>View photo</button>)}
+                <button key={x.id} onClick={() => viewPhoto(x.id)}>View photo</button>)}
               {rows.filter(x => x.kind === 'audio').map(x =>
                 <button key={x.id} onClick={async () => { const r = await fetch(API + '/api/transcribe', { method: 'POST', headers: headers(), body: JSON.stringify({ inbox_id: x.id }) }); const d = await r.json(); if (d.text) { const pr = await fetch(API + '/api/parse', { method: 'POST', headers: headers(), body: JSON.stringify({ customer: code, text: d.text }) }); setLines(await pr.json()); setReview({ code, text: d.text, inboxId: x.id }); setTab('review') } else alert('Transcription failed') }}>Transcribe voice</button>)}
               <button onClick={() => openCustomer(code, rows)}>{busy===code?'Opening…':'Open order'}</button>
@@ -202,6 +217,8 @@ function App() {
           {!review ? <p>Open a customer from New Orders.</p> : <div className="card">
             <b>Company: {(labels[review.code] || review.code).split(' — ')[0]}</b> <button onClick={async()=>{const co=prompt('Company name (exact Tally ledger name):',(labels[review.code]||'').split(' — ')[0]);if(!co)return;const br=prompt('Branch:',(labels[review.code]||'').split(' — ')[1]||'');await fetch(API+'/api/customers',{method:'PATCH',headers:headers(),body:JSON.stringify({code:review.code,label:co,branch:br||''})});loadAll()}}>Edit company / Tally name</button>{(labels[review.code]||'').includes(' — ') && <span> · Branch: {(labels[review.code]).split(' — ')[1]}</span>}<span className="meta"> · {review.code}</span>
             <p className="meta">{review.open ? `Open order #${review.open.id} (${review.open.workflow_status}) — new items will be added to it.` : 'No open order — this will be a new order.'}</p>
+            {review.imageFailed && <p className="err">Image reading failed for this order — check the photo and type the items manually. Do not confirm from the rows below alone.</p>}
+            {(review.photoIds || []).map(id => <button key={id} onClick={() => viewPhoto(id)}>View photo</button>)}
             <table><thead><tr><th>Item</th><th>Qty</th><th>Unit</th><th>Previous rate</th><th>Billing rate</th><th></th><th>Status</th></tr></thead>
             <tbody>{lines.map((l, i) => <tr key={i} className={l.status.includes('Needs') ? 'warn' : ''}>
               <td><b>{l.item}</b><br /><span className="meta">{l.customer_text}{l.pack_info ? ' · '+l.pack_info : ''}</span>
@@ -235,6 +252,12 @@ function App() {
         {tab === 'status' && <><h2>Delivery Status</h2>
           {Object.values(inbox.filter(x => x.kind === 'status').reduce((m,x) => { if (!m[x.customer_code]) m[x.customer_code] = x; return m }, {})).map(x => <div className="card" key={x.id}><b>{x.body.replace('[delivery ','').replace(']','')}</b> <span className="meta">{labels[x.customer_code] || x.customer_code} · {new Date(x.created_at + 'Z').toLocaleString('en-IN', { timeZone: 'Asia/Kolkata' })}</span></div>)}</>}
       </main>
+      {photo && <div className="card" style={{ position: 'fixed', inset: '4% 4% auto 4%', zIndex: 50, maxHeight: '92vh', overflow: 'auto' }}>
+        <button onClick={() => { if (photo.url) URL.revokeObjectURL(photo.url); setPhoto(null) }}>Close photo ✕</button>
+        {photo.loading && <p>Loading photo…</p>}
+        {photo.error && <p className="err">{photo.error}</p>}
+        {photo.url && <><p><a href={photo.url} target="_blank" rel="noreferrer">Open full size</a></p><img src={photo.url} alt="Customer order photo" style={{ maxWidth: '100%' }} /></>}
+      </div>}
       {toast && <div className="toast" onClick={() => setToast('')}>{toast} ✕</div>}
     </div>
   )

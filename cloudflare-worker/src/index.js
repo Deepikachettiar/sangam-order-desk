@@ -3,6 +3,7 @@ const ALIASES = [
   [/c\s*fold\s*tissue\s*chettiar|chettiar.*c\s*fold/i, "C Fold Tissue Chettiars", ""],
   [/mo[bp]\s*refill|dry\s*mop\s*refill/i, "Mop Refill", ""],
   [/toilet\s*tissue/i, "Toilet Tissue Roll", ""],
+  [/tissue\s*roll/i, "Tissue Roll (confirm which)", "Which tissue roll? Chettiar Tissue Roll / Toilet Tissue Roll / Origami Toilet Roll / Kimberley Toilet Roll / other exact variant"],
   [/besleri|bislary|bisleri/i, "Bisleri packaged drinking water", "Confirm bottle size and bottles per case/pkt"],
   [/white\s*bord\s*marketer|whiteboard\s*marker/i, "Whiteboard Marker", "Confirm colour and brand"],
   [/c\s*fold\s*tissue/i, "C-Fold Tissue", "Confirm packets per box"],
@@ -76,7 +77,7 @@ function parseOrder(text) {
   const lines = [];
   for (const raw0 of splitOrderText(text)) {
     const raw = raw0.trim().replace(/^[-•\s]+/, "");
-    if (!raw || /^(a\s+)?new order$/i.test(raw) || /^order$/i.test(raw) || /^test order/i.test(raw) || /^hi+\.?$/i.test(raw) || /^(company name|branch|name|my name)\s*:/i.test(raw)) continue;
+    if (!raw || /^(a\s+)?new( order)?$/i.test(raw) || /^order$/i.test(raw) || /^test order/i.test(raw) || /^hi+\.?$/i.test(raw) || /^(company name|branch|name|my name)\s*:/i.test(raw)) continue;
     const low = raw.toLowerCase();
     const colours = [...low.matchAll(/(red|black|blue|green)\s*=\s*(\d+(?:\.\d+)?)/g)];
     if (colours.length && /marker|marketer/.test(low)) {
@@ -98,12 +99,44 @@ function parseOrder(text) {
     if (qty === null) { status = "Needs confirmation"; question = `${question} Quantity missing.`.trim(); }
     if (!unit) { status = "Needs confirmation"; question = `${question} Unit missing (case/box/pkt/nos?).`.trim(); }
     if (question) status = "Needs confirmation";
-    lines.push({ customer_text: raw, item, subcategory: extractSpecs(raw), qty, unit, status, question });
+    lines.push({ customer_text: raw, item, subcategory: item === 'Chettiar Tissue Roll' ? '' : extractSpecs(raw), qty, unit, status, question });
   }
   return lines;
 }
 
 
+
+// Generic "tissue roll" must never confidently become Toilet Tissue Roll:
+// Chettiar, toilet, Origami, Kimberley and other variants are separate items.
+function applyTissueGuard(lines, catalogueNames) {
+  for (const l of lines || []) {
+    const t = String(l.customer_text || "");
+    if (!/tissue\s*roll/i.test(t)) continue;
+    if (/chettiar|toilet|origami|kimberley|premier|hrt/i.test(t)) continue;
+    const opts = (catalogueNames || []).filter(n => /tissue roll|toilet roll/i.test(n));
+    const list = opts.length ? [...new Set(opts)].slice(0, 8).join(" / ") : "Chettiar Tissue Roll / Toilet Tissue Roll / Origami Toilet Roll / Kimberley Toilet Roll / other exact variant";
+    l.item = "Tissue Roll (confirm which)"; l.subcategory = "";
+    l.status = "Needs confirmation";
+    l.question = "Which tissue roll? " + list;
+  }
+  return lines;
+}
+// Preserve the customer's original line order even if the AI reorders rows.
+function orderLinesBySource(lines, text) {
+  const segs = splitOrderText(text).filter(x => !/^(a\s+)?new order$/i.test(x.trim()));
+  const norm = x => String(x || "").toLowerCase().replace(/[^a-z0-9 ]/g, " ").replace(/\s+/g, " ").trim();
+  const pos = l => {
+    const ct = norm(l.customer_text);
+    let i = segs.findIndex(seg => norm(seg) === ct);
+    if (i >= 0) return i;
+    i = segs.findIndex(seg => ct && (norm(seg).includes(ct) || ct.includes(norm(seg))));
+    if (i >= 0) return i;
+    const words = norm(l.item).split(" ").filter(w => w.length > 3 && !["tissue","roll","confirm","which"].includes(w));
+    i = segs.findIndex(seg => words.some(w => norm(seg).includes(w)));
+    return i >= 0 ? i : segs.length + 1;
+  };
+  return (lines || []).map((l, i) => [pos(l), i, l]).sort((a, b) => a[0] - b[0] || a[1] - b[1]).map(x => x[2]);
+}
 
 async function parseOrderAI(env, text) {
   const fallback = parseOrder(text);
@@ -128,7 +161,7 @@ async function parseOrderAI(env, text) {
     const rows = JSON.parse(match[0]);
     if (!Array.isArray(rows) || !rows.length) return fallback;
     const segs = splitOrderText(text).filter(s=>!/^(a\s+)?new order$/i.test(s.trim()));
-    return rows.map((r,idx) => {
+    return orderLinesBySource(applyTissueGuard(rows.map((r,idx) => {
       const seg = segs[idx] || segs.find(s=>String(r.item||"").toLowerCase().split(/\s+/).some(w=>w.length>3&&s.toLowerCase().includes(w))) || String(r.item||"");
       let item = String(r.item || "Unmatched item"), sub = String(r.subcategory || ""), q = String(r.question || "");
       if (/chettiar\s*tissue/i.test(seg)) { item="Chettiar Tissue Roll"; sub=""; q=""; }
@@ -136,7 +169,7 @@ async function parseOrderAI(env, text) {
       return { customer_text: seg, item, subcategory: sub,
       qty: r.qty == null ? null : Number(r.qty), unit: String(r.unit || ""),
       status: q ? "Needs confirmation" : "Ready to review", question: q };
-    });
+    })), text);
   } catch(e) { await sysEvent(env,"warn","ai_parse_fallback","AI order parsing failed; rule parser used"); return fallback; }
 }
 
@@ -172,18 +205,44 @@ async function saveBrandPrefs(env, code, lines){
   for(const l of lines||[]){ if(l.item && l.item!=="Unmatched item" && l.subcategory) await env.DB.prepare("INSERT INTO customer_brand_prefs(customer_code,item,subcategory) VALUES(?,?,?) ON CONFLICT(customer_code,item) DO UPDATE SET subcategory=excluded.subcategory,confirmed_at=CURRENT_TIMESTAMP").bind(code,l.item,l.subcategory).run(); }
 }
 async function ocrImage(env, message) {
+  const media = message.image || message.document || {};
+  if (!media.id) { await sysEvent(env,"warn","ocr_failed","Image message had no media id; staff must check photo"); return ""; }
+  if (!env.AI) { await sysEvent(env,"warn","ocr_failed","AI vision not configured; staff must check photo"); return ""; }
+  if (!env.WHATSAPP_TOKEN) { await sysEvent(env,"warn","ocr_failed","WhatsApp token missing for media download; staff must check photo"); return ""; }
   try {
-    const media = message.image || message.document || {}; if (!media.id || !env.AI) return "";
-    const meta = await (await fetch(`https://graph.facebook.com/v21.0/${media.id}`, {headers:{Authorization:`Bearer ${env.WHATSAPP_TOKEN}`}})).json();
-    if (!meta.url) return "";
-    const buf = await (await fetch(meta.url, {headers:{Authorization:`Bearer ${env.WHATSAPP_TOKEN}`}})).arrayBuffer();
+    const metaRes = await fetch(`https://graph.facebook.com/v21.0/${media.id}`, {headers:{Authorization:`Bearer ${env.WHATSAPP_TOKEN}`}, signal: AbortSignal.timeout(10000)});
+    const meta = await metaRes.json().catch(()=>({}));
+    if (!metaRes.ok || !meta.url) { await sysEvent(env,"warn","ocr_failed","Meta media lookup failed ("+metaRes.status+"); staff must check photo"); return ""; }
+    const fileRes = await fetch(meta.url, {headers:{Authorization:`Bearer ${env.WHATSAPP_TOKEN}`}, signal: AbortSignal.timeout(15000)});
+    if (!fileRes.ok) { await sysEvent(env,"warn","ocr_failed","Media download failed ("+fileRes.status+"); staff must check photo"); return ""; }
+    const buf = await fileRes.arrayBuffer();
     const bytes = [...new Uint8Array(buf)];
-    const out = await env.AI.run("@cf/meta/llama-3.2-11b-vision-instruct", { image: bytes, prompt: "Read this order image exactly. List every item line with quantity and unit as written, one per line. Ignore logos and greetings. If handwritten, transcribe carefully.", max_tokens: 800 });
-    return (typeof out === "string" ? out : (out.response || "")).trim();
-  } catch(e) { await sysEvent(env,"warn","ocr_failed","Image OCR failed: "+String(e&&e.message||e).slice(0,150)); return ""; }
+    const out = await Promise.race([
+      env.AI.run("@cf/meta/llama-3.2-11b-vision-instruct", { image: bytes, prompt: "Read this order image exactly. List every item line with quantity and unit as written, one per line, in the order written. Ignore logos and greetings. If handwritten, transcribe carefully.", max_tokens: 800 }),
+      new Promise((_,rej)=>setTimeout(()=>rej(new Error("vision timeout")),25000))
+    ]);
+    const text = (typeof out === "string" ? out : (out.response || "")).trim();
+    if (!text) await sysEvent(env,"warn","ocr_failed","Vision model returned no text; staff must check photo");
+    return text;
+  } catch(e) { await sysEvent(env,"warn","ocr_failed","Image reading failed: "+String(e&&e.message||e).slice(0,150)+"; staff must check photo"); return ""; }
 }
-async function autoReply(env, message, body) {
-  if (message.type === "image" || message.type === "document") { const ocr = await ocrImage(env, message); if (ocr) body = ocr; }
+async function autoReply(env, message, body, inboxId) {
+  if (message.type === "image" || message.type === "document") {
+    const caption = (message.image || message.document || {}).caption || "";
+    const ocr = await ocrImage(env, message);
+    if (ocr) {
+      body = caption && !ocr.toLowerCase().includes(caption.toLowerCase().slice(0, 30)) ? caption + "\n" + ocr : ocr;
+      // Store the reading in the inbox so Order Review converts the image order,
+      // not only the automated reply. One write, on the webhook path.
+      if (inboxId) { try { await env.DB.prepare("UPDATE inbox SET body=? WHERE id=?").bind("[image order] " + body, inboxId).run(); } catch(e) {} }
+    } else if (caption) {
+      body = caption;
+      if (inboxId) { try { await env.DB.prepare("UPDATE inbox SET body=? WHERE id=?").bind("[image with caption — image reading failed, check photo] " + caption, inboxId).run(); } catch(e) {} }
+    } else {
+      if (inboxId) { try { await env.DB.prepare("UPDATE inbox SET body=? WHERE id=?").bind("[image received — image reading failed, check photo]", inboxId).run(); } catch(e) {} }
+      return; // never parse/confirm a placeholder as if it were the order
+    }
+  }
   try {
     const sender = message.from; if (!sender) return;
     let cust = await env.DB.prepare("SELECT * FROM sender_codes WHERE sender=?").bind(sender).first();
@@ -226,7 +285,7 @@ async function autoReply(env, message, body) {
     const matched = lines.filter(l => l.item !== "Unmatched item");
     const unmatched = lines.filter(l => l.item === "Unmatched item");
     const cleanCo = String(cust.label||"").replace(/^(company name|company|branch|name)\s*:\s*/i,"").split(/\s*-?\s*branch\s*:/i)[0].trim(); let text = `Namaste ${cleanCo}, Sangam Marketing Services received your order:`;
-    for (const l of matched) text += `\n- ${l.item}${l.subcategory ? " (" + l.subcategory + ")" : ""} x ${l.qty ?? "?"} ${l.unit}${l.pack_info ? " ("+l.pack_info+")" : ""}`;
+    for (const l of matched) text += `\n- ${l.item}${l.subcategory ? " (" + l.subcategory + ")" : ""} x ${l.qty ?? "?"} ${l.unit}${l.pack_info ? " ("+l.pack_info+")" : ""}${l.question ? " — please confirm: " + l.question : ""}`;
     if (unmatched.length) text += `\n\nWe could not match: ${unmatched.map(l=>l.customer_text).join(", ")}. We will check this item and reply again shortly.`;
     text += "\n\nIs this correct? Please reply YES or tell us any correction.";
     try{ await env.DB.prepare("INSERT INTO pending_confirmations(sender,customer_code,lines_json) VALUES(?,?,?) ON CONFLICT(sender) DO UPDATE SET customer_code=excluded.customer_code,lines_json=excluded.lines_json,created_at=CURRENT_TIMESTAMP").bind(sender,cust.code,JSON.stringify(matched)).run(); }catch(e){}
@@ -397,7 +456,7 @@ function rateChanged(i,v){let n=parseFloat(v),old=lines[i].previous_rate;lines[i
 async function saveOrder(){let r=await fetch('/api/orders',{method:'POST',headers:headers(),body:JSON.stringify({customer:customer.value,text:raw.value,lines,inbox_id:selectedInboxId})});alert(await r.text());loadOrders();loadInbox()}
 async function sendConfirmation(){if(!selectedInboxId){alert('Open the customer from New Orders first');return}if(!lines.length){alert('Read the order first');return}let nl=String.fromCharCode(10);let summary='Namaste, Sangam Marketing Services received your order:'+nl+lines.map(l=>'- '+l.item+' x '+(l.qty??'?')+' '+l.unit).join(nl)+nl+'Please confirm this is correct.';if(!confirm('Send this exact WhatsApp message?'+nl+nl+summary))return;let r=await fetch('/api/reply',{method:'POST',headers:headers(),body:JSON.stringify({inbox_id:selectedInboxId,text:summary})});alert(await r.text());setTimeout(loadInbox,3000)}
 async function sendTemplate(){if(!selectedInboxId){alert('Open the customer first');return}let items=lines.map(l=>l.item+' x '+(l.qty??'?')+' '+l.unit).join(', ');if(!confirm('Send approved order_confirmation template with: '+items))return;let r=await fetch('/api/reply-template',{method:'POST',headers:headers(),body:JSON.stringify({inbox_id:selectedInboxId,template:'order_confirmation',params:['Customer',items]})});alert(await r.text());setTimeout(loadInbox,3000)}
-async function viewMedia(el){let r=await fetch('/api/media/'+el.dataset.id,{headers:headers()});if(!r.ok){alert(await r.text());return}let b=await r.blob();window.open(URL.createObjectURL(b),'_blank')}
+async function viewMedia(el){let w=window.open('','_blank');try{let r=await fetch('/api/media/'+el.dataset.id,{headers:headers()});if(!r.ok){if(w)w.close();alert('Photo could not load: '+(await r.text()));return}let b=await r.blob();let u=URL.createObjectURL(b);if(w)w.location=u;else window.location=u}catch(e){if(w)w.close();alert('Photo could not load. Check internet and try again.')}}
 async function transcribe(el){el.textContent='Transcribing...';let r=await fetch('/api/transcribe',{method:'POST',headers:headers(),body:JSON.stringify({inbox_id:el.dataset.id})});let d=await r.json().catch(()=>({}));if(!r.ok){alert(d.error||'failed');el.textContent='Transcribe voice';return}raw.value=d.text;show('review');parseOrder()}
 function esc(s){return String(s).replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;')}
 function tallyXml(){if(!lines.length){alert('Read the order first');return}let gst=parseFloat(document.getElementById('gstPct')?.value||18);let sub=lines.reduce((s,l)=>s+(parseFloat(l.qty)||0)*(parseFloat(l.rate)||0),0);let tax=sub*gst/100;let date=new Date().toISOString().slice(0,10).replace(/-/g,'');
@@ -428,7 +487,7 @@ export default {
   async fetch(request, env) {
     const url = new URL(request.url);
     if (request.method === "OPTIONS") return new Response(null,{headers:CORS});
-    if (url.pathname === "/health") return Response.json({ status: "ok", service: "Sangam Order Desk", version: "2027-01-01-loading-fix", webhook_signature_configured: !!env.META_APP_SECRET, whatsapp_sending_configured: !!(env.WHATSAPP_TOKEN && env.WHATSAPP_PHONE_ID), ai_configured: !!(env.AI||env.GEMINI_API_KEY), ai_provider: env.GEMINI_API_KEY ? "gemini" : "cloudflare-llama", session_hours: SESSION_HOURS });
+    if (url.pathname === "/health") return Response.json({ status: "ok", service: "Sangam Order Desk", version: "2027-01-01-image-order-fix", webhook_signature_configured: !!env.META_APP_SECRET, whatsapp_sending_configured: !!(env.WHATSAPP_TOKEN && env.WHATSAPP_PHONE_ID), ai_configured: !!(env.AI||env.GEMINI_API_KEY), ai_provider: env.GEMINI_API_KEY ? "gemini" : "cloudflare-llama", session_hours: SESSION_HOURS });
     if (url.pathname === "/" || url.pathname === "/website") return new Response("<!doctype html>\n<html lang=\"en\"><head><meta charset=\"utf-8\"><meta name=\"viewport\" content=\"width=device-width,initial-scale=1\">\n<title>Sangam Marketing Services | Office Supplies Wholesale Bengaluru</title>\n<meta name=\"description\" content=\"Sangam Marketing Services supplies office stationery, computer consumables, housekeeping, packing and pantry materials to businesses in Bengaluru.\">\n<style>body{font-family:Arial,sans-serif;margin:0;color:#17365d;line-height:1.6}header,main,footer{max-width:900px;margin:auto;padding:32px 20px}h1{font-size:42px;margin:8px 0}.tag{color:#3f69af;font-weight:bold}.grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(220px,1fr));gap:16px}.card{border:1px solid #d9eaf7;border-radius:14px;padding:18px}footer{background:#f4f8fc;max-width:none}footer div{max-width:900px;margin:auto}.todo{background:#fff2cc;padding:12px;border-radius:10px}</style></head>\n<body><header><p class=\"tag\">The Stationery World</p><h1>Sangam Marketing Services</h1><p>Wholesale supplier of office stationery, computer consumables, housekeeping, packing and pantry materials for businesses in Bengaluru.</p><p><strong>Original \u00b7 Honest \u00b7 Prompt Service</strong></p></header>\n<main><h2>What we supply</h2><div class=\"grid\">\n<section class=\"card\"><h3>Office Stationery</h3><p>Copier paper, pens, markers, files, folders, tapes, registers and desk essentials.</p></section>\n<section class=\"card\"><h3>Computer Consumables</h3><p>Toner, cartridges, storage media and computer accessories.</p></section>\n<section class=\"card\"><h3>Housekeeping</h3><p>Tissues, cleaning chemicals, cloths, mops, bins and hygiene supplies.</p></section>\n<section class=\"card\"><h3>Pantry</h3><p>Tea, coffee, packaged drinking water, biscuits, cups and pantry essentials.</p></section>\n<section class=\"card\"><h3>Packing Materials</h3><p>Wrap, covers, strapping and packing tools.</p></section>\n<section class=\"card\"><h3>Own Brands</h3><p>Quality products supplied through Sangam at optimised cost.</p></section></div>\n<h2>Contact</h2><p>Phone: <a href=\"tel:+919341236418\">+91 93412 36418</a></p><p class=\"todo\">Public business address and email to be copied from Meta before publishing, as approved by Deepika. WhatsApp ordering number is different and will be added after WhatsApp setup.</p></main>\n<footer><div><strong>Sangam Marketing Services</strong><br>Bengaluru, Karnataka, India</div></footer></body></html>\n", { headers: { "content-type": "text/html; charset=utf-8" } });
     if (url.pathname === "/privacy") return new Response(`<!doctype html><title>Sangam Order Desk Privacy Policy</title><main style="font-family:Arial;max-width:760px;margin:40px auto;line-height:1.6"><h1>Sangam Order Desk Privacy Policy</h1><p>Effective 27 December 2026.</p><p>Sangam Marketing Services uses Sangam Order Desk to receive and process WhatsApp order messages sent to Sangam, including message content, sender phone number/profile details provided by WhatsApp, order details and billing/rate history needed to fulfil orders and payment follow-up.</p><p>Data is used only to process orders, clarify items, prepare bills, provide service and meet legal/accounting duties. Data is not sold. Access is limited to authorised Sangam personnel and service providers needed to operate messaging/hosting.</p><p>Data is retained while needed for orders, accounts and legal records, then deleted or anonymised where practical. Customers may contact Sangam Marketing Services on +91 93412 36418 to request access, correction or deletion subject to legal/accounting retention.</p></main>`, { headers: { "content-type": "text/html; charset=utf-8" } });
     if (url.pathname === "/" || url.pathname === "/dashboard") return new Response(DASHBOARD, { headers: { "content-type": "text/html; charset=utf-8" } });
@@ -447,7 +506,7 @@ export default {
         const one = async q => { try { return await env.DB.prepare(q).first(); } catch(e) { return null; } };
         const many = async q => { try { return (await env.DB.prepare(q).all()).results || []; } catch(e) { return []; } };
         return jsonCors({
-          status: "ok", version: "2027-01-01-loading-fix",
+          status: "ok", version: "2027-01-01-image-order-fix",
           config: { webhook_signature_configured: !!env.META_APP_SECRET, whatsapp_sending_configured: !!(env.WHATSAPP_TOKEN && env.WHATSAPP_PHONE_ID), ai_configured: !!(env.AI||env.GEMINI_API_KEY), ai_provider: env.GEMINI_API_KEY ? "gemini" : "cloudflare-llama", session_hours: SESSION_HOURS },
           counts: {
             inbox_messages: (await one("SELECT COUNT(*) AS n FROM inbox"))?.n ?? null,
@@ -486,6 +545,8 @@ export default {
           if (hit) { l.item = hit.name; l.question = "Matched from catalogue - confirm exact variant"; }
         }
         for(const l of lines){ if(/chettiar\s*tissue/i.test(l.customer_text)){l.item="Chettiar Tissue Roll";l.subcategory="";l.question="";l.status="Ready to review";} if(/mo[bp]\s*refill/i.test(l.customer_text)){l.item="Mop Refill";l.question="";l.status="Ready to review";} }
+        applyTissueGuard(lines, (custom.results || []).map(c => c.name));
+        const ordered = orderLinesBySource(lines, data.text || ""); lines.length = 0; lines.push(...ordered);
         const cleanLines = lines.filter(l=>!/^(a\s+)?new$/i.test(String(l.customer_text).trim()));
         lines.length=0; lines.push(...cleanLines);
         await fillRememberedBrands(env, data.customer || "", lines); addPackInfo(lines);
@@ -583,7 +644,7 @@ export default {
           catch(e) { out = await env.AI.run("@cf/openai/whisper", {audio:[...new Uint8Array(buf)]}); }
           return jsonCors({text: out.text || ""});
         }
-        return new Response(fileRes.body, {headers:{"Content-Type": meta.mime_type || fileRes.headers.get("content-type") || "application/octet-stream"}});
+        return new Response(fileRes.body, {headers:{...CORS,"Content-Type": meta.mime_type || fileRes.headers.get("content-type") || "application/octet-stream","Content-Disposition":"inline"}});
       }
       if (url.pathname === "/api/customers" && request.method === "PATCH") {
         const data = await request.json();
@@ -632,7 +693,7 @@ export default {
           const body = message.text?.body || (caption ? `[${message.type} with caption] ${caption}` : `[${message.type || "message"} received - human check${media.id ? " - media id stored" : ""}]`);
           const result = await env.DB.prepare("INSERT OR IGNORE INTO inbox (message_id, kind, body, raw_json) VALUES (?, ?, ?, ?)")
             .bind(message.id || crypto.randomUUID(), message.type || "", body, JSON.stringify(message)).run();
-          if (result.meta.changes) { received++; await autoReply(env, message, body); }
+          if (result.meta.changes) { received++; await autoReply(env, message, body, result.meta.last_row_id); }
         }
       for (const entry of payload.entry || []) for (const change of entry.changes || [])
         for (const st of change.value?.statuses || []) {
@@ -645,3 +706,5 @@ export default {
     return new Response("Method not allowed", { status: 405 });
   }
 };
+
+export { parseOrder, applyTissueGuard, orderLinesBySource, splitOrderText };
