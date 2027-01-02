@@ -101,6 +101,8 @@ function App() {
   const [voiceUrls, setVoiceUrls] = useState({})
   const [transcripts, setTranscripts] = useState({})
   const threadEndRef = useRef(null)
+  const chatBodyRef = useRef(null)
+  const [photoThumbs, setPhotoThumbs] = useState({})
   const [customDate, setCustomDate] = useState('')
   const lastSeen = useRef(parseInt(localStorage.getItem('sangamLastSeen') || '0'))
   const catalogueLoaded = useRef(false)
@@ -316,7 +318,12 @@ function App() {
   async function openChatSilent(code) {
     try { const r = await fetchWithTimeout(fetch, API + '/api/chats/' + encodeURIComponent(code) + '/messages', { headers: headers() }, 20000); if (r.ok) setThread(await r.json()) } catch {}
   }
-  useEffect(() => { if (threadEndRef.current) threadEndRef.current.scrollIntoView({ block: 'end' }) }, [thread && thread.messages && thread.messages.length, activeChat])
+  useEffect(() => { const el = chatBodyRef.current; if (el) requestAnimationFrame(() => { el.scrollTop = el.scrollHeight }) }, [thread && thread.messages && thread.messages.length, activeChat, threadLoading])
+  // Photo thumbnails in bubbles (cached blob URLs; click opens full modal)
+  useEffect(() => { if (!thread || !thread.messages) return; let live = true
+    thread.messages.filter(m => m.kind === 'image' && m.has_media && m.inbox_id && !photoThumbs[m.inbox_id]).slice(-12).forEach(async m => {
+      try { const r = await fetchWithTimeout(fetch, API + '/api/media/' + m.inbox_id, { headers: headers() }, 20000); if (!r.ok) return; const blob = await r.blob(); if (live && blob.size) setPhotoThumbs(v => v[m.inbox_id] ? v : { ...v, [m.inbox_id]: URL.createObjectURL(blob) }) } catch {}
+    }); return () => { live = false } }, [thread && thread.messages && thread.messages.length, activeChat])
   async function sendChatReply() {
     const text = replyText.trim(); if (!text || !activeChat || replySending) return
     setReplySending(true); setThreadError('')
@@ -403,7 +410,8 @@ function App() {
           {chatsError && <div className="card"><p className="err">{chatsError}</p><button onClick={() => loadChats()}>Retry loading chats</button></div>}
           <div className={'chat-layout' + (activeChat ? ' chat-open' : '')}>
             <div className="chat-list">
-              <input className="chat-search" placeholder="Search company, branch, code…" value={chatSearch} onChange={e => setChatSearch(e.target.value)} />
+              <div className="chat-search-wrap"><input className="chat-search" placeholder="Search company, branch, code…" value={chatSearch} onChange={e => setChatSearch(e.target.value)} /></div>
+              <div className="chat-rows">
               {chats === null && <Skeleton label="Loading chats…" rows={5} />}
               {chats !== null && chats.length === 0 && !chatsError && <p className="meta" style={{padding:12}}>No customer chats yet. When a customer messages the Sangam WhatsApp number, their chat appears here.</p>}
               {(chats || []).filter(c => (c.label + ' ' + c.branch + ' ' + c.code + ' ' + c.last_body).toLowerCase().includes(chatSearch.toLowerCase())).map(c => {
@@ -419,17 +427,19 @@ function App() {
                   </span>
                   {c.unread > 0 && <span className="badge">{c.unread}</span>}
                 </button> })}
+              </div>
             </div>
             <div className="chat-thread">
               {!activeChat && <div className="chat-empty"><p><b>Select a chat</b></p><p className="meta">Full WhatsApp conversation with that customer — text, photos, voice notes and our replies.</p></div>}
               {activeChat && <>
                 <div className="chat-head">
                   <button type="button" className="chat-back" onClick={() => { setActiveChat(''); setThread(null) }}>← Chats</button>
-                  <b>{thread && thread.customer ? (thread.customer.label || thread.customer.code) : activeChat}</b>
-                  <span className="meta">{thread && thread.customer ? [thread.customer.branch, thread.customer.code, thread.customer.sender_last4 && 'ending ' + thread.customer.sender_last4].filter(Boolean).join(' · ') : ''}</span>
+                  <span className="chat-avatar" aria-hidden="true">{(((thread && thread.customer && (thread.customer.label || thread.customer.code)) || activeChat || '?').replace(/[^A-Za-z ]/g,'').split(/\s+/).filter(Boolean).slice(0,2).map(w=>w[0].toUpperCase()).join('')) || '?'}</span>
+                  <span className="chat-head-main"><b>{thread && thread.customer ? (thread.customer.label || thread.customer.code) : activeChat}</b>
+                  <span className="meta">{thread && thread.customer ? [thread.customer.branch, thread.customer.code, thread.customer.sender_last4 && 'ending ' + thread.customer.sender_last4].filter(Boolean).join(' · ') : ''}</span></span>
                   <button type="button" onClick={() => openChat(activeChat)}>Refresh</button>
                 </div>
-                <div className="chat-body">
+                <div className="chat-body" ref={chatBodyRef}>
                   {threadLoading && !thread && <Skeleton label="Loading conversation…" rows={5} />}
                   {threadError && <p className="err">{threadError}</p>}
                   {thread && thread.messages.length === 0 && <p className="meta">No messages in this chat yet.</p>}
@@ -442,7 +452,8 @@ function App() {
                       {dayLabel !== prevDay && <div className="chat-date">{dayLabel}</div>}
                       <div className={'bubble ' + (m.direction === 'out' ? 'bubble-out' : 'bubble-in')}>
                         {m.kind === 'image' && <><div>📷 Photo{m.caption ? ' — ' + m.caption : ''}</div>
-                          {m.has_media && <button type="button" onClick={() => viewPhoto(m.inbox_id)}>View photo</button>}
+                          {photoThumbs[m.inbox_id] && <button type="button" className="chat-thumb" onClick={() => setPhoto({ url: photoThumbs[m.inbox_id], shared: true })} aria-label="View photo full size"><img src={photoThumbs[m.inbox_id]} alt="Customer photo" /></button>}
+                          {m.has_media && !photoThumbs[m.inbox_id] && <button type="button" onClick={() => viewPhoto(m.inbox_id)}>View photo</button>}
                           {/^\[image order\]/.test(m.body || '') && <details><summary>Photo reading (order text)</summary><div>{m.body.replace(/^\[image order\]\s*/,'')}</div></details>}</>}
                         {(m.kind === 'audio' || m.kind === 'voice') && <><div>🎤 Voice note</div>
                           {voiceUrls[m.inbox_id] ? <audio controls src={voiceUrls[m.inbox_id]} /> : <button type="button" onClick={() => playVoice(m.inbox_id)}>▶ Play</button>}
@@ -581,11 +592,14 @@ function App() {
           </div>
         </form>
       </Modal>}
-      {photo && <div className="card" style={{ position: 'fixed', inset: '4% 4% auto 4%', zIndex: 50, maxHeight: '92vh', overflow: 'auto' }}>
-        <button onClick={() => { if (photo.url) URL.revokeObjectURL(photo.url); setPhoto(null) }}>Close photo ✕</button>
-        {photo.loading && <p>Loading photo…</p>}
-        {photo.error && <p className="err">{photo.error}</p>}
-        {photo.url && <><p><a href={photo.url} target="_blank" rel="noreferrer">Open full size</a></p><img src={photo.url} alt="Customer order photo" style={{ maxWidth: '100%' }} /></>}
+      {photo && <div className="photo-backdrop" onMouseDown={e => { if (e.target === e.currentTarget) { if (photo.url && !photo.shared) URL.revokeObjectURL(photo.url); setPhoto(null) } }}>
+        <div className="photo-modal" role="dialog" aria-modal="true" aria-label="Customer photo">
+          <div className="photo-modal-head"><b>Customer photo</b>{photo.url && <a href={photo.url} target="_blank" rel="noreferrer">Open full size</a>}
+            <button type="button" onClick={() => { if (photo.url && !photo.shared) URL.revokeObjectURL(photo.url); setPhoto(null) }}>Close ✕</button></div>
+          {photo.loading && <p>Loading photo…</p>}
+          {photo.error && <p className="err">{photo.error}</p>}
+          {photo.url && <img src={photo.url} alt="Customer order photo" />}
+        </div>
       </div>}
       {toast && <div className="toast" onClick={() => setToast('')}>{toast} ✕</div>}
     </div>
