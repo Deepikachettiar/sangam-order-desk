@@ -89,6 +89,18 @@ function App() {
   const [systemError, setSystemError] = useState('')
   const [loginBusy, setLoginBusy] = useState(false)
   const [dateFilter, setDateFilter] = useState('All')
+  const [chats, setChats] = useState(null) // null = not loaded yet (skeleton, never blank)
+  const [chatsError, setChatsError] = useState('')
+  const [chatSearch, setChatSearch] = useState('')
+  const [activeChat, setActiveChat] = useState('')
+  const [thread, setThread] = useState(null)
+  const [threadLoading, setThreadLoading] = useState(false)
+  const [threadError, setThreadError] = useState('')
+  const [replyText, setReplyText] = useState('')
+  const [replySending, setReplySending] = useState(false)
+  const [voiceUrls, setVoiceUrls] = useState({})
+  const [transcripts, setTranscripts] = useState({})
+  const threadEndRef = useRef(null)
   const [customDate, setCustomDate] = useState('')
   const lastSeen = useRef(parseInt(localStorage.getItem('sangamLastSeen') || '0'))
   const catalogueLoaded = useRef(false)
@@ -281,6 +293,55 @@ function App() {
   async function setStatus(id, field, value) {
     await fetch(API + '/api/orders/' + id, { method: 'PATCH', headers: headers(), body: JSON.stringify({ [field]: value }) }); loadAll()
   }
+  // Messages inbox: WhatsApp-like two-pane chat inside Order Desk.
+  async function loadChats(silent = false) {
+    if (!silent && chats === null) setChatsError('')
+    try {
+      const r = await fetchWithTimeout(fetch, API + '/api/chats', { headers: headers() }, 20000)
+      if (!r.ok) { if (!silent) { setChats([]); setChatsError('Chats could not load (HTTP ' + r.status + ') — Retry.') } return }
+      const d = await r.json(); setChats(Array.isArray(d.chats) ? d.chats : []); setChatsError('')
+    } catch (e) { if (!silent) { setChats([]); setChatsError('Chats could not load (' + (e.message || e) + '). Check internet, then Retry.') } }
+  }
+  async function openChat(code) {
+    setActiveChat(code); setThreadLoading(true); setThreadError(''); setReplyText('')
+    try {
+      const r = await fetchWithTimeout(fetch, API + '/api/chats/' + encodeURIComponent(code) + '/messages', { headers: headers() }, 20000)
+      if (!r.ok) { setThread(null); setThreadError('Chat could not load (HTTP ' + r.status + ') — tap the chat again to retry.'); return }
+      setThread(await r.json())
+      fetch(API + '/api/chats/' + encodeURIComponent(code) + '/read', { method: 'POST', headers: headers() }).then(() => loadChats(true)).catch(() => {})
+    } catch (e) { setThread(null); setThreadError('Chat could not load (' + (e.message || e) + '). Check internet and tap the chat again.') }
+    finally { setThreadLoading(false) }
+  }
+  useEffect(() => { if (tab === 'messages') { loadChats(); const t = setInterval(() => { if (!document.hidden) { loadChats(true); if (activeChat) openChatSilent(activeChat) } }, 20000); return () => clearInterval(t) } }, [tab])
+  async function openChatSilent(code) {
+    try { const r = await fetchWithTimeout(fetch, API + '/api/chats/' + encodeURIComponent(code) + '/messages', { headers: headers() }, 20000); if (r.ok) setThread(await r.json()) } catch {}
+  }
+  useEffect(() => { if (threadEndRef.current) threadEndRef.current.scrollIntoView({ block: 'end' }) }, [thread && thread.messages && thread.messages.length, activeChat])
+  async function sendChatReply() {
+    const text = replyText.trim(); if (!text || !activeChat || replySending) return
+    setReplySending(true); setThreadError('')
+    try {
+      const r = await fetchWithTimeout(fetch, API + '/api/chats/' + encodeURIComponent(activeChat) + '/reply', { method: 'POST', headers: headers(), body: JSON.stringify({ text }) }, 20000)
+      const d = await r.json().catch(() => ({}))
+      if (d.message) setThread(prev => prev ? { ...prev, messages: [...prev.messages, d.message] } : prev)
+      if (!r.ok) { setThreadError(d.template_required ? '24-hour window closed — customer must message first, or send an approved template from Order Review.' : 'Send failed: ' + (d.detail || d.error || ('HTTP ' + r.status))); return }
+      setReplyText(''); loadChats(true)
+    } catch (e) { setThreadError('Send failed (' + (e.message || e) + '). Check internet and try again.') }
+    finally { setReplySending(false) }
+  }
+  async function playVoice(id) {
+    try { const r = await fetchWithTimeout(fetch, API + '/api/media/' + id, { headers: headers() }, 30000); if (!r.ok) throw new Error('HTTP ' + r.status); const blob = await r.blob(); setVoiceUrls(v => ({ ...v, [id]: URL.createObjectURL(blob) })) }
+    catch (e) { setThreadError('Voice note could not load (' + (e.message || e) + ') — media may have expired.') }
+  }
+  async function transcribeVoice(id) {
+    setTranscripts(v => ({ ...v, [id]: 'Transcribing…' }))
+    try { const r = await fetchWithTimeout(fetch, API + '/api/transcribe', { method: 'POST', headers: headers(), body: JSON.stringify({ inbox_id: id }) }, 60000); const d = await r.json().catch(() => ({})); setTranscripts(v => ({ ...v, [id]: d.text || ('Transcription failed: ' + (d.error || r.status)) })) }
+    catch (e) { setTranscripts(v => ({ ...v, [id]: 'Transcription failed (' + (e.message || e) + ')' })) }
+  }
+  async function openDocument(id) {
+    try { const r = await fetchWithTimeout(fetch, API + '/api/media/' + id, { headers: headers() }, 30000); if (!r.ok) throw new Error('HTTP ' + r.status); const blob = await r.blob(); window.open(URL.createObjectURL(blob), '_blank') }
+    catch (e) { setThreadError('Document could not load (' + (e.message || e) + ') — media may have expired.') }
+  }
   async function saveCompany(code) {
     const name = document.getElementById('co-' + code).value.trim()
     const branch = document.getElementById('br-' + code).value.trim()
@@ -313,8 +374,8 @@ function App() {
     <div className="layout">
       <aside>
         <h1>Sangam Order Desk</h1><p>WhatsApp orders, made simple</p>
-        {[['queue','New Orders'],['orders','All Orders'],['review','Order Review'],['catalogue','Catalogue'],['status','Delivery Status'],['system','System']].map(([id, label]) =>
-          <button key={id} className={tab === id ? 'active' : ''} onClick={() => { setTab(id); if (id === 'system') loadSystem() }}>{label}{id === 'queue' && newCount > 0 && <span className="badge">{newCount}</span>}</button>)}
+        {[['queue','New Orders'],['messages','Messages'],['orders','All Orders'],['review','Order Review'],['catalogue','Catalogue'],['status','Delivery Status'],['system','System']].map(([id, label]) =>
+          <button key={id} className={tab === id ? 'active' : ''} onClick={() => { setTab(id); if (id === 'system') loadSystem() }}>{label}{id === 'queue' && newCount > 0 && <span className="badge">{newCount}</span>}{id === 'messages' && chats && chats.reduce((n,c)=>n+(c.unread||0),0) > 0 && <span className="badge">{chats.reduce((n,c)=>n+(c.unread||0),0)}</span>}</button>)}
         <button onClick={logout} className="logout">Logout</button>
       </aside>
       <main>
@@ -337,6 +398,76 @@ function App() {
                 <button key={x.id} onClick={async () => { const r = await fetch(API + '/api/transcribe', { method: 'POST', headers: headers(), body: JSON.stringify({ inbox_id: x.id }) }); const d = await r.json(); if (d.text) { const pr = await fetch(API + '/api/parse', { method: 'POST', headers: headers(), body: JSON.stringify({ customer: code, text: d.text }) }); setLines(await pr.json()); setReview({ code, text: d.text, inboxId: x.id }); setTab('review') } else alert('Transcription failed') }}>Transcribe voice</button>)}
               <button onClick={() => openCustomer(code, rows)}>{busy===code?'Opening…':'Open order'}</button>
             </div>))}
+        </>}
+        {tab === 'messages' && <><h2>Messages</h2>
+          {chatsError && <div className="card"><p className="err">{chatsError}</p><button onClick={() => loadChats()}>Retry loading chats</button></div>}
+          <div className={'chat-layout' + (activeChat ? ' chat-open' : '')}>
+            <div className="chat-list">
+              <input className="chat-search" placeholder="Search company, branch, code…" value={chatSearch} onChange={e => setChatSearch(e.target.value)} />
+              {chats === null && <Skeleton label="Loading chats…" rows={5} />}
+              {chats !== null && chats.length === 0 && !chatsError && <p className="meta" style={{padding:12}}>No customer chats yet. When a customer messages the Sangam WhatsApp number, their chat appears here.</p>}
+              {(chats || []).filter(c => (c.label + ' ' + c.branch + ' ' + c.code + ' ' + c.last_body).toLowerCase().includes(chatSearch.toLowerCase())).map(c => {
+                const name = c.label || c.code; const initials = name.replace(/[^A-Za-z ]/g,'').split(/\s+/).filter(Boolean).slice(0,2).map(w=>w[0].toUpperCase()).join('') || '?'
+                const when = c.last_at ? new Date(c.last_at + 'Z') : null
+                const today = when && when.toDateString() === new Date().toDateString()
+                return <button type="button" key={c.code} className={'chat-row' + (activeChat === c.code ? ' active' : '')} onClick={() => openChat(c.code)}>
+                  <span className="chat-avatar" aria-hidden="true">{initials}</span>
+                  <span className="chat-row-main">
+                    <span className="chat-row-top"><b>{name}</b><span className="meta">{when ? (today ? when.toLocaleTimeString('en-IN',{timeZone:'Asia/Kolkata',hour:'numeric',minute:'2-digit'}) : when.toLocaleDateString('en-IN',{timeZone:'Asia/Kolkata',day:'2-digit',month:'short'})) : ''}</span></span>
+                    <span className="chat-preview">{c.last_direction === 'out' ? '✓ ' : ''}{c.last_body}</span>
+                    <span className="meta">{c.code}{c.branch ? ' · ' + c.branch : ''}{c.sender_last4 ? ' · ending ' + c.sender_last4 : ''}</span>
+                  </span>
+                  {c.unread > 0 && <span className="badge">{c.unread}</span>}
+                </button> })}
+            </div>
+            <div className="chat-thread">
+              {!activeChat && <div className="chat-empty"><p><b>Select a chat</b></p><p className="meta">Full WhatsApp conversation with that customer — text, photos, voice notes and our replies.</p></div>}
+              {activeChat && <>
+                <div className="chat-head">
+                  <button type="button" className="chat-back" onClick={() => { setActiveChat(''); setThread(null) }}>← Chats</button>
+                  <b>{thread && thread.customer ? (thread.customer.label || thread.customer.code) : activeChat}</b>
+                  <span className="meta">{thread && thread.customer ? [thread.customer.branch, thread.customer.code, thread.customer.sender_last4 && 'ending ' + thread.customer.sender_last4].filter(Boolean).join(' · ') : ''}</span>
+                  <button type="button" onClick={() => openChat(activeChat)}>Refresh</button>
+                </div>
+                <div className="chat-body">
+                  {threadLoading && !thread && <Skeleton label="Loading conversation…" rows={5} />}
+                  {threadError && <p className="err">{threadError}</p>}
+                  {thread && thread.messages.length === 0 && <p className="meta">No messages in this chat yet.</p>}
+                  {thread && thread.messages.map((m, i) => {
+                    const d = new Date(m.created_at + 'Z')
+                    const dayLabel = d.toLocaleDateString('en-IN', { timeZone: 'Asia/Kolkata', weekday: 'short', day: '2-digit', month: 'short', year: 'numeric' })
+                    const prev = thread.messages[i-1]; const prevDay = prev ? new Date(prev.created_at + 'Z').toLocaleDateString('en-IN', { timeZone: 'Asia/Kolkata', weekday: 'short', day: '2-digit', month: 'short', year: 'numeric' }) : ''
+                    const ticks = m.direction === 'out' ? ({ sent: '✓ sent', delivered: '✓✓ delivered', read: '✓✓ read', failed: '⚠ failed' }[m.delivery_status] || m.delivery_status || '') : ''
+                    return <React.Fragment key={m.id}>
+                      {dayLabel !== prevDay && <div className="chat-date">{dayLabel}</div>}
+                      <div className={'bubble ' + (m.direction === 'out' ? 'bubble-out' : 'bubble-in')}>
+                        {m.kind === 'image' && <><div>📷 Photo{m.caption ? ' — ' + m.caption : ''}</div>
+                          {m.has_media && <button type="button" onClick={() => viewPhoto(m.inbox_id)}>View photo</button>}
+                          {/^\[image order\]/.test(m.body || '') && <details><summary>Photo reading (order text)</summary><div>{m.body.replace(/^\[image order\]\s*/,'')}</div></details>}</>}
+                        {(m.kind === 'audio' || m.kind === 'voice') && <><div>🎤 Voice note</div>
+                          {voiceUrls[m.inbox_id] ? <audio controls src={voiceUrls[m.inbox_id]} /> : <button type="button" onClick={() => playVoice(m.inbox_id)}>▶ Play</button>}
+                          <button type="button" onClick={() => transcribeVoice(m.inbox_id)}>Transcribe</button>
+                          {transcripts[m.inbox_id] && <div className="meta">{transcripts[m.inbox_id]}</div>}</>}
+                        {m.kind === 'document' && <><div>📄 {m.filename || 'Document'}{m.caption ? ' — ' + m.caption : ''}</div>
+                          {m.has_media && <button type="button" onClick={() => openDocument(m.inbox_id)}>Open document</button>}
+                          {/^\[image order\]/.test(m.body || '') && <details><summary>Document reading (order text)</summary><div>{m.body.replace(/^\[image order\]\s*/,'')}</div></details>}</>}
+                        {m.kind === 'video' && <div>🎥 Video{m.caption ? ' — ' + m.caption : ''}</div>}
+                        {!['image','audio','voice','document','video'].includes(m.kind) && <div>{String(m.body || '').replace(/\[(?:image|document|audio|voice|video|message)[^\]]*\]\s*/gi,'') || m.body}</div>}
+                        <div className="bubble-meta">{d.toLocaleTimeString('en-IN', { timeZone: 'Asia/Kolkata', hour: 'numeric', minute: '2-digit' })}{ticks ? ' · ' + ticks : ''}{m.source === 'auto' ? ' · auto-reply' : ''}</div>
+                      </div>
+                    </React.Fragment> })}
+                  <div ref={threadEndRef} />
+                </div>
+                {thread && !thread.window_open && <p className="chat-window-warn">⚠ 24-hour window closed — free-form reply will be rejected by WhatsApp. Customer must message first, or send an approved template from Order Review.</p>}
+                <div className="chat-reply">
+                  <textarea rows={2} placeholder={thread && !thread.window_open ? 'Window closed — template needed' : 'Type a reply… (Enter to send)'} value={replyText}
+                    onChange={e => setReplyText(e.target.value)}
+                    onKeyDown={e => { if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); sendChatReply() } }} />
+                  <button type="button" disabled={replySending || !replyText.trim()} onClick={sendChatReply}>{replySending ? 'Sending…' : 'Send'}</button>
+                </div>
+              </>}
+            </div>
+          </div>
         </>}
         {tab === 'orders' && <><h2>All Orders</h2>
           <div className="card"><label>Date <select value={dateFilter} onChange={e => setDateFilter(e.target.value)}>{['All','Today','Yesterday','Last week','Last month','Custom'].map(f => <option key={f}>{f}</option>)}</select></label>

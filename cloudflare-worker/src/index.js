@@ -395,11 +395,41 @@ async function parseOrderAIChunk(env, text) {
   } catch(e) { try { await sysEvent(env,"warn","ai_parse_fallback","AI order parsing failed ("+String(e&&e.message||e).slice(0,140)+"); rule parser used"); } catch(_){} return fallback; }
 }
 
-async function sendWhatsApp(env, to, text) {
+// Every outgoing WhatsApp message (auto-reply, confirmation, manual chat
+// reply, template) is stored in chat_messages so the Messages tab shows the
+// full two-sided thread. Additive table; existing inbox stays incoming-only.
+async function storeOutgoing(env, { customer_code = "", sender = "", kind = "text", body = "", wa_message_id = null, delivery_status = "sent", source = "auto" } = {}) {
+  try {
+    await ensureTables(env);
+    let code = customer_code;
+    if (!code && sender) code = (await env.DB.prepare("SELECT code FROM sender_codes WHERE sender=?").bind(sender).first())?.code || "";
+    const r = await env.DB.prepare("INSERT OR IGNORE INTO chat_messages(customer_code,direction,kind,body,wa_message_id,delivery_status,source) VALUES(?,'out',?,?,?,?,?)")
+      .bind(code, kind, String(body || "").slice(0, 4000), wa_message_id, delivery_status, source).run();
+    return r.meta?.last_row_id || null;
+  } catch(e) { return null; }
+}
+async function sendWhatsApp(env, to, text, source = "auto") {
   if (!env.WHATSAPP_TOKEN || !env.WHATSAPP_PHONE_ID || !to) return false;
   const res = await fetch(`https://graph.facebook.com/v21.0/${env.WHATSAPP_PHONE_ID}/messages`, { method: "POST", headers: { "Authorization": `Bearer ${env.WHATSAPP_TOKEN}`, "Content-Type": "application/json" }, body: JSON.stringify({ messaging_product: "whatsapp", to, type: "text", text: { body: text.slice(0, 4000) } }) });
+  const out = await res.json().catch(() => ({}));
   if (!res.ok) await sysEvent(env,"error","whatsapp_send_failed","Automated WhatsApp send failed with status "+res.status);
+  await storeOutgoing(env, { sender: to, kind: "text", body: text, wa_message_id: out.messages?.[0]?.id || null, delivery_status: res.ok ? "sent" : "failed", source });
   return res.ok;
+}
+// Pure helpers for the Messages inbox (unit-tested).
+function chatPreview(kind, body) {
+  const b = String(body || "");
+  if (kind === "image") return "📷 Photo" + (b.replace(/^\[image order\]\s*/i, "").trim() ? " — " + b.replace(/^\[image order\]\s*/i, "").split("\n")[0] : "");
+  if (kind === "audio" || kind === "voice") return "🎤 Voice note";
+  if (kind === "document") return "📄 Document";
+  if (kind === "video") return "🎥 Video";
+  if (kind === "template") return b;
+  return b.replace(/\[(?:image|document|audio|voice|video|message)[^\]]*\]\s*/gi, "").split("\n")[0] || b;
+}
+function windowOpen(lastIncomingAt, nowMs = Date.now()) {
+  if (!lastIncomingAt) return false;
+  const t = Date.parse(String(lastIncomingAt).replace(" ", "T") + (String(lastIncomingAt).endsWith("Z") ? "" : "Z"));
+  return Number.isFinite(t) && nowMs - t < 24 * 3600 * 1000;
 }
 
 
@@ -716,7 +746,8 @@ async function ensureTables(env) {
     env.DB.prepare("CREATE TABLE IF NOT EXISTS audit_log (id INTEGER PRIMARY KEY AUTOINCREMENT, action TEXT, entity TEXT, entity_id TEXT, customer_code TEXT, details TEXT, created_at TEXT DEFAULT CURRENT_TIMESTAMP)"),
     env.DB.prepare("CREATE TABLE IF NOT EXISTS customer_brand_prefs (customer_code TEXT, item TEXT, subcategory TEXT, confirmed_at TEXT DEFAULT CURRENT_TIMESTAMP, PRIMARY KEY(customer_code,item))"),
     env.DB.prepare("CREATE TABLE IF NOT EXISTS pending_confirmations (sender TEXT PRIMARY KEY, customer_code TEXT, lines_json TEXT, created_at TEXT DEFAULT CURRENT_TIMESTAMP)"),
-    env.DB.prepare("CREATE TABLE IF NOT EXISTS system_events (id INTEGER PRIMARY KEY AUTOINCREMENT, level TEXT, kind TEXT, message TEXT, created_at TEXT DEFAULT CURRENT_TIMESTAMP)")
+    env.DB.prepare("CREATE TABLE IF NOT EXISTS system_events (id INTEGER PRIMARY KEY AUTOINCREMENT, level TEXT, kind TEXT, message TEXT, created_at TEXT DEFAULT CURRENT_TIMESTAMP)"),
+    env.DB.prepare("CREATE TABLE IF NOT EXISTS chat_messages (id INTEGER PRIMARY KEY AUTOINCREMENT, customer_code TEXT, direction TEXT DEFAULT 'out', kind TEXT, body TEXT, wa_message_id TEXT UNIQUE, delivery_status TEXT, source TEXT, created_at TEXT DEFAULT CURRENT_TIMESTAMP)")
   ]);
   for (const sql of [
     "ALTER TABLE sender_codes ADD COLUMN label TEXT",
@@ -726,7 +757,8 @@ async function ensureTables(env) {
     "ALTER TABLE orders ADD COLUMN workflow_status TEXT DEFAULT 'New'",
     "ALTER TABLE orders ADD COLUMN payment_status TEXT DEFAULT 'Unpaid'",
     "ALTER TABLE orders ADD COLUMN updated_at TEXT",
-    "ALTER TABLE orders ADD COLUMN last_inbox_id INTEGER DEFAULT 0"
+    "ALTER TABLE orders ADD COLUMN last_inbox_id INTEGER DEFAULT 0",
+    "ALTER TABLE sender_codes ADD COLUMN last_read_inbox_id INTEGER DEFAULT 0"
   ]) { try { await env.DB.prepare(sql).run(); } catch(e) {} }
   })();
   return tablesReady;
@@ -881,7 +913,7 @@ export default {
   async fetch(request, env) {
     const url = new URL(request.url);
     if (request.method === "OPTIONS") return new Response(null,{headers:CORS});
-    if (url.pathname === "/health") return Response.json({ status: "ok", service: "Sangam Order Desk", version: "2027-01-01-gemini-3.5-flash-lite", webhook_signature_configured: !!env.META_APP_SECRET, whatsapp_sending_configured: !!(env.WHATSAPP_TOKEN && env.WHATSAPP_PHONE_ID), ai_configured: !!(env.AI||env.GEMINI_API_KEY), ai_provider: env.GEMINI_API_KEY ? "gemini-vision+cloudflare-fallback" : "cloudflare-vision-chain", gemini_configured: !!env.GEMINI_API_KEY, gemini_vision_model: env.GEMINI_VISION_MODEL || GEMINI_VISION_MODEL_DEFAULT, session_hours: SESSION_HOURS });
+    if (url.pathname === "/health") return Response.json({ status: "ok", service: "Sangam Order Desk", version: "2027-01-02-messages-inbox", webhook_signature_configured: !!env.META_APP_SECRET, whatsapp_sending_configured: !!(env.WHATSAPP_TOKEN && env.WHATSAPP_PHONE_ID), ai_configured: !!(env.AI||env.GEMINI_API_KEY), ai_provider: env.GEMINI_API_KEY ? "gemini-vision+cloudflare-fallback" : "cloudflare-vision-chain", gemini_configured: !!env.GEMINI_API_KEY, gemini_vision_model: env.GEMINI_VISION_MODEL || GEMINI_VISION_MODEL_DEFAULT, session_hours: SESSION_HOURS });
     if (url.pathname === "/" || url.pathname === "/website") return new Response("<!doctype html>\n<html lang=\"en\"><head><meta charset=\"utf-8\"><meta name=\"viewport\" content=\"width=device-width,initial-scale=1\">\n<title>Sangam Marketing Services | Office Supplies Wholesale Bengaluru</title>\n<meta name=\"description\" content=\"Sangam Marketing Services supplies office stationery, computer consumables, housekeeping, packing and pantry materials to businesses in Bengaluru.\">\n<style>body{font-family:Arial,sans-serif;margin:0;color:#17365d;line-height:1.6}header,main,footer{max-width:900px;margin:auto;padding:32px 20px}h1{font-size:42px;margin:8px 0}.tag{color:#3f69af;font-weight:bold}.grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(220px,1fr));gap:16px}.card{border:1px solid #d9eaf7;border-radius:14px;padding:18px}footer{background:#f4f8fc;max-width:none}footer div{max-width:900px;margin:auto}.todo{background:#fff2cc;padding:12px;border-radius:10px}</style></head>\n<body><header><p class=\"tag\">The Stationery World</p><h1>Sangam Marketing Services</h1><p>Wholesale supplier of office stationery, computer consumables, housekeeping, packing and pantry materials for businesses in Bengaluru.</p><p><strong>Original \u00b7 Honest \u00b7 Prompt Service</strong></p></header>\n<main><h2>What we supply</h2><div class=\"grid\">\n<section class=\"card\"><h3>Office Stationery</h3><p>Copier paper, pens, markers, files, folders, tapes, registers and desk essentials.</p></section>\n<section class=\"card\"><h3>Computer Consumables</h3><p>Toner, cartridges, storage media and computer accessories.</p></section>\n<section class=\"card\"><h3>Housekeeping</h3><p>Tissues, cleaning chemicals, cloths, mops, bins and hygiene supplies.</p></section>\n<section class=\"card\"><h3>Pantry</h3><p>Tea, coffee, packaged drinking water, biscuits, cups and pantry essentials.</p></section>\n<section class=\"card\"><h3>Packing Materials</h3><p>Wrap, covers, strapping and packing tools.</p></section>\n<section class=\"card\"><h3>Own Brands</h3><p>Quality products supplied through Sangam at optimised cost.</p></section></div>\n<h2>Contact</h2><p>Phone: <a href=\"tel:+919341236418\">+91 93412 36418</a></p><p class=\"todo\">Public business address and email to be copied from Meta before publishing, as approved by Deepika. WhatsApp ordering number is different and will be added after WhatsApp setup.</p></main>\n<footer><div><strong>Sangam Marketing Services</strong><br>Bengaluru, Karnataka, India</div></footer></body></html>\n", { headers: { "content-type": "text/html; charset=utf-8" } });
     if (url.pathname === "/privacy") return new Response(`<!doctype html><title>Sangam Order Desk Privacy Policy</title><main style="font-family:Arial;max-width:760px;margin:40px auto;line-height:1.6"><h1>Sangam Order Desk Privacy Policy</h1><p>Effective 27 December 2026.</p><p>Sangam Marketing Services uses Sangam Order Desk to receive and process WhatsApp order messages sent to Sangam, including message content, sender phone number/profile details provided by WhatsApp, order details and billing/rate history needed to fulfil orders and payment follow-up.</p><p>Data is used only to process orders, clarify items, prepare bills, provide service and meet legal/accounting duties. Data is not sold. Access is limited to authorised Sangam personnel and service providers needed to operate messaging/hosting.</p><p>Data is retained while needed for orders, accounts and legal records, then deleted or anonymised where practical. Customers may contact Sangam Marketing Services on +91 93412 36418 to request access, correction or deletion subject to legal/accounting retention.</p></main>`, { headers: { "content-type": "text/html; charset=utf-8" } });
     if (url.pathname === "/" || url.pathname === "/dashboard") return new Response(DASHBOARD, { headers: { "content-type": "text/html; charset=utf-8" } });
@@ -900,7 +932,7 @@ export default {
         const one = async q => { try { return await env.DB.prepare(q).first(); } catch(e) { return null; } };
         const many = async q => { try { return (await env.DB.prepare(q).all()).results || []; } catch(e) { return []; } };
         return jsonCors({
-          status: "ok", version: "2027-01-01-gemini-3.5-flash-lite",
+          status: "ok", version: "2027-01-02-messages-inbox",
           config: { webhook_signature_configured: !!env.META_APP_SECRET, whatsapp_sending_configured: !!(env.WHATSAPP_TOKEN && env.WHATSAPP_PHONE_ID), ai_configured: !!(env.AI||env.GEMINI_API_KEY), ai_provider: env.GEMINI_API_KEY ? "gemini-vision+cloudflare-fallback" : "cloudflare-vision-chain", gemini_configured: !!env.GEMINI_API_KEY, gemini_vision_model: env.GEMINI_VISION_MODEL || GEMINI_VISION_MODEL_DEFAULT, session_hours: SESSION_HOURS },
           counts: {
             inbox_messages: (await one("SELECT COUNT(*) AS n FROM inbox"))?.n ?? null,
@@ -961,6 +993,7 @@ export default {
         if (!row || !row.sender) return jsonCors({ error: "Sender not found for this message" }, { status: 404 });
         const res = await fetch(`https://graph.facebook.com/v21.0/${env.WHATSAPP_PHONE_ID}/messages`, { method: "POST", headers: { "Authorization": `Bearer ${env.WHATSAPP_TOKEN}`, "Content-Type": "application/json" }, body: JSON.stringify({ messaging_product: "whatsapp", to: row.sender, type: "text", text: { body: String(data.text || "").slice(0, 4000) } }) });
         const out = await res.json().catch(() => ({}));
+        await storeOutgoing(env, { sender: row.sender, kind: "text", body: String(data.text || ""), wa_message_id: out.messages?.[0]?.id || null, delivery_status: res.ok ? "sent" : "failed", source: "manual" });
         if (!res.ok) { await sysEvent(env,"error","confirmation_send_failed","Meta rejected confirmation send, status "+res.status); await audit(env,"confirmation_send_failed","inbox",data.inbox_id,"","Meta status "+res.status); return jsonCors({ error: "Meta rejected send", detail: out.error?.message || res.status }, { status: 502 }); }
         await audit(env,"confirmation_sent","inbox",data.inbox_id,"","Free-form confirmation sent");
         return jsonCors({ sent: true, message_id: out.messages?.[0]?.id || null });
@@ -973,9 +1006,75 @@ export default {
         const params = (data.params || []).map(v => ({ type: "text", text: String(v).slice(0, 500) }));
         const res = await fetch(`https://graph.facebook.com/v21.0/${env.WHATSAPP_PHONE_ID}/messages`, { method: "POST", headers: { "Authorization": `Bearer ${env.WHATSAPP_TOKEN}`, "Content-Type": "application/json" }, body: JSON.stringify({ messaging_product: "whatsapp", to: row.sender, type: "template", template: { name: data.template || "order_confirmation", language: { code: "en" }, components: [{ type: "body", parameters: params }] } }) });
         const out = await res.json().catch(() => ({}));
+        await storeOutgoing(env, { sender: row.sender, kind: "template", body: "[Template: " + (data.template || "order_confirmation") + "] " + (data.params || []).join(" · "), wa_message_id: out.messages?.[0]?.id || null, delivery_status: res.ok ? "sent" : "failed", source: "template" });
         if (!res.ok) { await sysEvent(env,"error","template_send_failed","Meta rejected template send, status "+res.status); await audit(env,"template_send_failed","inbox",data.inbox_id,"","Meta status "+res.status); return jsonCors({ error: "Meta rejected template send", detail: out.error?.message || res.status }, { status: 502 }); }
         await audit(env,"template_sent","inbox",data.inbox_id,"","Template "+(data.template || "order_confirmation"));
         return jsonCors({ sent: true, template: data.template || "order_confirmation" });
+      }
+
+      // Messages inbox (WhatsApp-like). Authenticated only (above); responses
+      // carry customer code/label/branch + last-4, never the full phone number.
+      if (url.pathname === "/api/chats" && request.method === "GET") {
+        const customers = (await env.DB.prepare("SELECT code,label,branch,person,substr(sender,-4) AS sender_last4,COALESCE(last_read_inbox_id,0) AS last_read FROM sender_codes").all().catch(() => ({ results: [] }))).results || [];
+        const inboxRows = (await env.DB.prepare("SELECT inbox.id,inbox.kind,inbox.body,inbox.created_at,sender_codes.code AS customer_code FROM inbox LEFT JOIN sender_codes ON sender_codes.sender=json_extract(inbox.raw_json,'$.from') WHERE inbox.kind!='status' ORDER BY inbox.id DESC LIMIT 1000").all().catch(() => ({ results: [] }))).results || [];
+        const outRows = (await env.DB.prepare("SELECT id,customer_code,kind,body,delivery_status,created_at FROM chat_messages ORDER BY id DESC LIMIT 1000").all().catch(() => ({ results: [] }))).results || [];
+        const byCode = {};
+        for (const c of customers) byCode[c.code] = { code: c.code, label: c.label || "", branch: c.branch || "", person: c.person || "", sender_last4: c.sender_last4 || "", last_read: c.last_read || 0, unread: 0, last_body: "", last_kind: "", last_at: "", last_direction: "", last_incoming_at: "" };
+        const consider = (code, kind, body, at, direction, inboxId) => {
+          if (!code) return;
+          if (!byCode[code]) byCode[code] = { code, label: "", branch: "", person: "", sender_last4: "", last_read: 0, unread: 0, last_body: "", last_kind: "", last_at: "", last_direction: "", last_incoming_at: "" };
+          const c = byCode[code];
+          if (direction === "in") { if (!c.last_incoming_at || at > c.last_incoming_at) c.last_incoming_at = at; if (inboxId > c.last_read) c.unread++; }
+          if (!c.last_at || at >= c.last_at) { c.last_at = at; c.last_kind = kind; c.last_body = chatPreview(kind, body); c.last_direction = direction; }
+        };
+        for (const r of inboxRows) consider(r.customer_code, r.kind, r.body, r.created_at, "in", r.id);
+        for (const r of outRows) consider(r.customer_code, r.kind, r.body, r.created_at, "out", 0);
+        const chats = Object.values(byCode).filter(c => c.last_at).sort((a, b) => String(b.last_at).localeCompare(String(a.last_at)))
+          .map(({ last_read, ...c }) => ({ ...c, window_open: windowOpen(c.last_incoming_at) }));
+        return jsonCors({ chats, total_unread: chats.reduce((n, c) => n + c.unread, 0) });
+      }
+      const chatMatch = url.pathname.match(/^\/api\/chats\/([^/]+)\/(messages|reply|read)$/);
+      if (chatMatch) {
+        const code = decodeURIComponent(chatMatch[1]), action = chatMatch[2];
+        const cust = await env.DB.prepare("SELECT code,label,branch,person,sender,substr(sender,-4) AS sender_last4 FROM sender_codes WHERE code=?").bind(code).first().catch(() => null);
+        if (!cust) return jsonCors({ error: "customer not found" }, { status: 404 });
+        if (action === "read" && request.method === "POST") {
+          const mx = await env.DB.prepare("SELECT MAX(inbox.id) AS m FROM inbox WHERE json_extract(inbox.raw_json,'$.from')=? AND inbox.kind!='status'").bind(cust.sender).first().catch(() => null);
+          await env.DB.prepare("UPDATE sender_codes SET last_read_inbox_id=? WHERE code=?").bind(mx?.m || 0, code).run();
+          return jsonCors({ read: true, code, last_read_inbox_id: mx?.m || 0 });
+        }
+        if (action === "messages" && request.method === "GET") {
+          const inRows = (await env.DB.prepare("SELECT id,kind,body,raw_json,created_at FROM inbox WHERE json_extract(raw_json,'$.from')=? AND kind!='status' ORDER BY id ASC LIMIT 500").bind(cust.sender).all().catch(() => ({ results: [] }))).results || [];
+          const statusRows = (await env.DB.prepare("SELECT message_id,body FROM inbox WHERE kind='status' ORDER BY id ASC LIMIT 1000").all().catch(() => ({ results: [] }))).results || [];
+          const statusByWa = {};
+          for (const st of statusRows) { const wa = String(st.message_id || "").replace(/:(sent|delivered|read|failed)$/, ""); const m = String(st.body || "").match(/\[delivery (\w+)/); if (wa && m) statusByWa[wa] = m[1]; }
+          const outRows = (await env.DB.prepare("SELECT id,kind,body,wa_message_id,delivery_status,source,created_at FROM chat_messages WHERE customer_code=? ORDER BY id ASC LIMIT 500").bind(code).all().catch(() => ({ results: [] }))).results || [];
+          const messages = [];
+          for (const r of inRows) {
+            let raw = {}; try { raw = JSON.parse(r.raw_json || "{}"); } catch(e) {}
+            const media = raw.image || raw.audio || raw.voice || raw.document || raw.video || {};
+            messages.push({ id: "in-" + r.id, inbox_id: r.id, direction: "in", kind: r.kind || "text", body: r.body || "", caption: media.caption || "", filename: media.filename || "", mime: media.mime_type || "", has_media: !!media.id, created_at: r.created_at });
+          }
+          for (const r of outRows) messages.push({ id: "out-" + r.id, direction: "out", kind: r.kind || "text", body: r.body || "", delivery_status: statusByWa[r.wa_message_id] || r.delivery_status || "sent", source: r.source || "", created_at: r.created_at });
+          messages.sort((a, b) => String(a.created_at).localeCompare(String(b.created_at)) || String(a.id).localeCompare(String(b.id)));
+          const lastIncoming = inRows.length ? inRows[inRows.length - 1].created_at : "";
+          return jsonCors({ customer: { code: cust.code, label: cust.label || "", branch: cust.branch || "", person: cust.person || "", sender_last4: cust.sender_last4 || "" }, messages: messages.slice(-300), window_open: windowOpen(lastIncoming), last_incoming_at: lastIncoming });
+        }
+        if (action === "reply" && request.method === "POST") {
+          const data = await request.json().catch(() => ({}));
+          const text = String(data.text || "").trim();
+          if (!text) return jsonCors({ error: "message text required" }, { status: 400 });
+          if (!env.WHATSAPP_TOKEN || !env.WHATSAPP_PHONE_ID) return jsonCors({ error: "WhatsApp sending not configured yet" }, { status: 503 });
+          const lastIn = await env.DB.prepare("SELECT MAX(created_at) AS t FROM inbox WHERE json_extract(raw_json,'$.from')=? AND kind!='status'").bind(cust.sender).first().catch(() => null);
+          if (!windowOpen(lastIn?.t)) return jsonCors({ error: "24-hour window closed — customer must message first, or send an approved template from Order Review", template_required: true }, { status: 409 });
+          const res = await fetch(`https://graph.facebook.com/v21.0/${env.WHATSAPP_PHONE_ID}/messages`, { method: "POST", headers: { "Authorization": `Bearer ${env.WHATSAPP_TOKEN}`, "Content-Type": "application/json" }, body: JSON.stringify({ messaging_product: "whatsapp", to: cust.sender, type: "text", text: { body: text.slice(0, 4000) } }) });
+          const out = await res.json().catch(() => ({}));
+          const waId = out.messages?.[0]?.id || null;
+          const storedId = await storeOutgoing(env, { customer_code: code, sender: cust.sender, kind: "text", body: text, wa_message_id: waId, delivery_status: res.ok ? "sent" : "failed", source: "manual" });
+          await audit(env, res.ok ? "chat_reply_sent" : "chat_reply_failed", "customer", code, code, res.ok ? "Manual reply from Messages tab" : "Meta status " + res.status);
+          if (!res.ok) return jsonCors({ error: "Meta rejected send", detail: out.error?.message || res.status, message: { id: "out-" + storedId, direction: "out", kind: "text", body: text, delivery_status: "failed", created_at: new Date().toISOString().replace("T", " ").slice(0, 19) } }, { status: 502 });
+          return jsonCors({ sent: true, message: { id: "out-" + storedId, direction: "out", kind: "text", body: text, delivery_status: "sent", created_at: new Date().toISOString().replace("T", " ").slice(0, 19) } });
+        }
       }
       if (url.pathname === "/api/orders" && request.method === "GET") {
         const { results } = await env.DB.prepare("SELECT id,customer_code,status,created_at,workflow_status,payment_status,updated_at,lines_json,raw_text,COALESCE(last_inbox_id,0) AS last_inbox_id FROM orders ORDER BY id DESC LIMIT 50").all();
@@ -1085,7 +1184,11 @@ export default {
       let payload = {}; try { payload = JSON.parse(rawBody || "{}"); } catch(e) { await sysEvent(env,"error","webhook_bad_json","Webhook body was not valid JSON"); return new Response("Bad JSON", { status: 400 }); }
       let received = 0;
       for (const entry of payload.entry || []) for (const change of entry.changes || [])
-        for (const message of [...(change.value?.messages || []), ...(change.value?.message_echoes || [])]) {
+        for (const echo of change.value?.message_echoes || []) {
+          await storeOutgoing(env, { sender: echo.to || "", kind: echo.type || "text", body: echo.text?.body || ("[" + (echo.type || "message") + " sent from WhatsApp app]"), wa_message_id: echo.id || null, delivery_status: "sent", source: "echo" });
+          received++;
+        }
+        for (const message of change.value?.messages || []) {
           const media = message.image || message.audio || message.voice || message.document || message.video || {};
           const caption = media.caption || "";
           const body = message.text?.body || (caption ? `[${message.type} with caption] ${caption}` : `[${message.type || "message"} received - human check${media.id ? " - media id stored" : ""}]`);
@@ -1098,6 +1201,7 @@ export default {
           const err = st.errors?.[0]?.title || st.errors?.[0]?.message || "";
           await env.DB.prepare("INSERT OR IGNORE INTO inbox (message_id, kind, body, raw_json) VALUES (?, ?, ?, ?)")
             .bind((st.id || crypto.randomUUID()) + ":" + st.status, "status", `[delivery ${st.status}${err ? " - " + err : ""}]`, JSON.stringify(st)).run();
+          try { await env.DB.prepare("UPDATE chat_messages SET delivery_status=? WHERE wa_message_id=?").bind(st.status, st.id).run(); } catch(e) {}
         }
       return jsonCors({ received });
     }
@@ -1105,4 +1209,4 @@ export default {
   }
 };
 
-export { parseOrder, parseOrderAI, extractQtyUnit, applyTissueGuard, applyCategoryGuard, isOcrArtefact, isHeaderLine, orderLinesBySource, splitOrderText, cleanOrderText, combineCaptionOcr, mergeExistingWithOcr, dedupeLines, isProseLine, runVisionChain, VISION_MODELS, runGeminiVision, GEMINI_VISION_MODEL_DEFAULT, GEMINI_VISION_FALLBACK_DEFAULT, missingSerials, unionTranscriptions, reconcileWithSource, VISION_PROMPT };
+export { parseOrder, parseOrderAI, extractQtyUnit, applyTissueGuard, applyCategoryGuard, isOcrArtefact, isHeaderLine, orderLinesBySource, splitOrderText, cleanOrderText, combineCaptionOcr, mergeExistingWithOcr, dedupeLines, isProseLine, runVisionChain, VISION_MODELS, runGeminiVision, GEMINI_VISION_MODEL_DEFAULT, GEMINI_VISION_FALLBACK_DEFAULT, missingSerials, unionTranscriptions, reconcileWithSource, VISION_PROMPT, chatPreview, windowOpen, storeOutgoing };
